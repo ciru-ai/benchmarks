@@ -1,0 +1,1513 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>LingSante 3.1 Flash Visual Heart Attack</title>
+<meta name="description" content="Explore a beating heart and a coronary artery in five narrated 3D stages, from healthy blood flow through blockage and reperfusion."/>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%2306091'/%3E%3Cpath d='M16 6c-3 4-8 6-8 11a8 8 0 0 0 16 0c0-5-5-7-8-11z' fill='%23e0454f'/%3E%3C/svg%3E"/>
+<style>
+  :root{
+    --bg:#060b16; --bg2:#0a1220; --panel:rgba(11,20,34,.78); --panel2:rgba(14,24,40,.62);
+    --line:rgba(120,180,220,.16); --line2:rgba(120,180,220,.30);
+    --txt:#dbe7f3; --muted:#8fa6bd; --cyan:#5fd7ff; --cyan2:#2aa8d8;
+    --crimson:#e0454f; --amber:#e8a33d; --ok:#4fd08a;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; background:var(--bg); color:var(--txt); overflow:hidden;
+    font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  #gl{position:fixed; inset:0; display:block; width:100%; height:100%;}
+  #labels{position:fixed; inset:0; pointer-events:none; overflow:hidden}
+  .lbl{
+    position:absolute; transform:translate(-50%,-130%); pointer-events:auto; cursor:pointer;
+    padding:3px 9px; border-radius:999px; font-size:11.5px; letter-spacing:.02em; white-space:nowrap;
+    background:rgba(8,16,28,.82); border:1px solid var(--line2); color:#cfe3f5;
+    box-shadow:0 2px 14px rgba(0,0,0,.45); transition:opacity .25s, border-color .2s, color .2s;
+  }
+  .lbl::after{content:""; position:absolute; left:50%; top:100%; width:1px; height:9px;
+    background:linear-gradient(var(--line2),transparent); transform:translateX(-.5px)}
+  .lbl:hover{border-color:var(--cyan); color:#fff}
+  .lbl.dim{opacity:0}
+  #app{position:fixed; inset:0}
+  header#title{
+    position:absolute; top:18px; left:22px; max-width:min(46vw,520px); pointer-events:none;
+  }
+  header#title h1{
+    margin:0; font-size:21px; font-weight:650; letter-spacing:.01em; color:#f2f7fc;
+    text-shadow:0 2px 22px rgba(0,0,0,.6);
+  }
+  header#title h1 .accent{color:var(--cyan)}
+  header#title p{margin:4px 0 0; font-size:12px; color:var(--muted); letter-spacing:.04em}
+  #hud{
+    position:absolute; top:18px; right:22px; width:236px; padding:12px 14px; border-radius:14px;
+    background:var(--panel); border:1px solid var(--line); backdrop-filter:blur(10px);
+  }
+  .hud-row{display:flex; justify-content:space-between; align-items:baseline; font-size:11px; color:var(--muted)}
+  .hud-row b{font-size:12.5px; color:#eaf3fb; letter-spacing:.02em}
+  .meter{margin-top:9px}
+  .meter .mhead{display:flex; justify-content:space-between; font-size:10.5px; color:var(--muted); margin-bottom:4px}
+  .meter .mhead b{color:#dcebf7; font-variant-numeric:tabular-nums}
+  .bar{height:5px; border-radius:3px; background:rgba(255,255,255,.07); overflow:hidden}
+  .bar i{display:block; height:100%; width:0%; border-radius:3px;
+    background:linear-gradient(90deg,var(--cyan2),var(--cyan)); transition:width .35s ease, background .35s}
+  .bar i.warn{background:linear-gradient(90deg,#c98b2e,var(--amber))}
+  .bar i.bad{background:linear-gradient(90deg,#a32b34,var(--crimson))}
+  .hud-note{margin-top:10px; font-size:9.5px; line-height:1.45; color:#6f849b}
+  #clinical{
+    position:absolute; left:22px; top:96px; width:330px; max-height:calc(100vh - 250px);
+    overflow:auto; padding:15px 17px 16px; border-radius:16px;
+    background:var(--panel); border:1px solid var(--line); backdrop-filter:blur(12px);
+    scrollbar-width:thin; scrollbar-color:rgba(120,180,220,.3) transparent;
+  }
+  #clinTag{
+    display:inline-block; font-size:10px; letter-spacing:.14em; text-transform:uppercase;
+    color:var(--cyan); border:1px solid rgba(95,215,255,.35); border-radius:999px; padding:3px 9px;
+  }
+  #clinical h2{margin:9px 0 2px; font-size:16.5px; font-weight:640; color:#f4f9fd; line-height:1.25}
+  #clinBody{font-size:12.4px; line-height:1.55; color:#c3d5e6}
+  #clinBody h3{margin:13px 0 5px; font-size:10.5px; letter-spacing:.13em; text-transform:uppercase;
+    color:#8fb6cf; font-weight:600}
+  #clinBody ul{margin:4px 0 0; padding-left:16px}
+  #clinBody li{margin:3px 0}
+  #clinBody .mech{
+    margin-top:12px; padding:9px 11px; border-radius:10px; font-size:12px; line-height:1.5;
+    background:rgba(95,215,255,.07); border-left:2px solid var(--cyan); color:#cfe2f2;
+  }
+  #clinBody .leads{
+    margin-top:9px; padding:8px 11px; border-radius:10px; font-size:11.6px; line-height:1.5;
+    background:rgba(224,69,79,.08); border-left:2px solid var(--crimson); color:#e9cdd1;
+  }
+  #ecgPanel{
+    position:absolute; right:22px; bottom:96px; width:352px; padding:11px 13px 12px; border-radius:16px;
+    background:var(--panel); border:1px solid var(--line); backdrop-filter:blur(12px);
+  }
+  .ecg-head{display:flex; justify-content:space-between; align-items:baseline; font-size:10.5px;
+    letter-spacing:.12em; text-transform:uppercase; color:#8fb6cf}
+  .ecg-head b{color:var(--cyan); letter-spacing:.04em; text-transform:none; font-size:11.5px}
+  #ecg{display:block; width:100%; height:118px; margin-top:7px; border-radius:10px;
+    background:rgba(3,8,16,.85); border:1px solid rgba(120,180,220,.10)}
+  #ecgLeads{margin-top:7px; font-size:10.8px; color:#9db3c8; line-height:1.45}
+  #ecgLeads b{color:#dcebf7}
+  #timeline{
+    position:absolute; left:50%; bottom:20px; transform:translateX(-50%);
+    display:flex; align-items:center; gap:10px; padding:10px 14px; border-radius:16px;
+    background:var(--panel); border:1px solid var(--line); backdrop-filter:blur(12px);
+    max-width:calc(100vw - 44px);
+  }
+  .tbtn{
+    border:1px solid var(--line2); background:rgba(20,34,54,.7); color:#cfe0ef; cursor:pointer;
+    border-radius:11px; padding:7px 12px; font-size:12px; font-family:inherit; letter-spacing:.02em;
+    transition:border-color .2s, color .2s, background .2s;
+  }
+  .tbtn:hover{border-color:var(--cyan); color:#fff}
+  .tbtn.primary{background:rgba(95,215,255,.14); border-color:rgba(95,215,255,.45); color:#bfeaff}
+  #states{display:flex; gap:6px}
+  .st{
+    position:relative; border:1px solid var(--line2); background:rgba(18,30,48,.72); color:#a9bfd4;
+    cursor:pointer; border-radius:11px; padding:7px 11px 9px; font-size:11.3px; font-family:inherit;
+    text-align:left; min-width:96px; transition:border-color .2s,color .2s,background .2s; overflow:hidden;
+  }
+  .st .n{display:block; font-size:9.5px; color:#7e93a8; letter-spacing:.08em; margin-bottom:2px}
+  .st .fill{position:absolute; left:0; bottom:0; height:2px; width:0%; background:var(--cyan); opacity:.85}
+  .st:hover{border-color:var(--cyan); color:#e6f2fb}
+  .st.on{border-color:var(--cyan); color:#fff; background:rgba(95,215,255,.13)}
+  .st.on .n{color:var(--cyan)}
+  .modal{
+    position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:min(640px,92vw);
+    max-height:82vh; overflow:auto; padding:20px 24px; border-radius:18px; z-index:30;
+    background:rgba(8,15,26,.94); border:1px solid var(--line2); backdrop-filter:blur(14px);
+    box-shadow:0 24px 70px rgba(0,0,0,.6); display:none;
+  }
+  .modal.open{display:block}
+  .modal h2{margin:0 0 4px; font-size:16px; color:#f2f8fd}
+  .modal .sub{font-size:11px; color:var(--muted); letter-spacing:.1em; text-transform:uppercase; margin-bottom:12px}
+  .modal ul{margin:6px 0 12px; padding-left:17px; font-size:12.3px; line-height:1.55; color:#c3d5e6}
+  .modal li{margin:4px 0}
+  .modal .refs{font-size:11.6px; line-height:1.6; color:#b8cbdd}
+  .modal .refs li{margin:5px 0}
+  .modal .close{position:absolute; top:12px; right:14px; border:none; background:none; color:#8fa6bd;
+    font-size:20px; cursor:pointer; line-height:1}
+  .modal .close:hover{color:#fff}
+  .modal .xnote{margin-top:10px; padding:8px 11px; border-radius:10px; font-size:11.4px; line-height:1.5;
+    background:rgba(232,163,61,.08); border-left:2px solid var(--amber); color:#ecd9b8}
+  #labelInfo{
+    position:absolute; left:50%; bottom:96px; transform:translateX(-50%); width:min(430px,90vw);
+    padding:12px 16px; border-radius:14px; background:var(--panel); border:1px solid var(--line2);
+    backdrop-filter:blur(12px); display:none; z-index:20;
+  }
+  #labelInfo.open{display:block}
+  #labelInfo h4{margin:0 0 4px; font-size:13px; color:var(--cyan)}
+  #labelInfo p{margin:0; font-size:12.2px; line-height:1.55; color:#c6d8e8}
+  #toast{
+    position:absolute; left:50%; top:78px; transform:translateX(-50%); padding:8px 16px; border-radius:999px;
+    background:rgba(95,215,255,.12); border:1px solid rgba(95,215,255,.4); color:#cfeaff; font-size:12px;
+    opacity:0; transition:opacity .4s; pointer-events:none; z-index:25;
+  }
+  #toast.show{opacity:1}
+  #fallback{
+    position:fixed; inset:auto 0 0 0; padding:14px 20px; background:#3a1418; color:#ffd7db; font-size:13px;
+    display:none; z-index:60; text-align:center; border-top:1px solid #7a2b31;
+  }
+  .hint{position:absolute; left:22px; bottom:20px; font-size:10.5px; color:#6f849b; letter-spacing:.03em}
+  @media (max-width:1120px){
+    #clinical{width:284px; top:88px; max-height:calc(100vh - 220px)}
+    #ecgPanel{width:300px; bottom:88px}
+    header#title h1{font-size:18px}
+  }
+  @media (max-width:860px){
+    #hud{display:none}
+    #clinical{width:250px; font-size:11.5px}
+    #ecgPanel{width:250px; bottom:84px; padding:9px}
+    #ecg{height:86px}
+    .st{min-width:74px; padding:6px 8px 8px; font-size:10.4px}
+    #timeline{gap:6px; padding:8px}
+    .hint{display:none}
+  }
+  @media (max-width:680px){
+    #app{display:flex; flex-direction:column; gap:8px; padding:10px}
+    header#title, #clinical, #ecgPanel, #timeline{
+      position:relative; inset:auto; width:auto; max-width:none; flex:none;
+    }
+    header#title h1{font-size:clamp(16px,4.4vw,20px)}
+    header#title p{font-size:11px}
+    #clinical{max-height:19dvh; padding:8px 12px}
+    #ecgPanel{margin-top:auto; padding:7px 10px}
+    #ecg{height:clamp(42px,7dvh,68px)}
+    #timeline{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); transform:none}
+    #states{grid-column:1/-1; overflow-x:auto}
+    .st{flex:1 0 85px}
+    #toast{top:34%; width:max-content; max-width:90vw; text-align:center}
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <canvas id="gl"></canvas>
+  <div id="labels"></div>
+
+  <header id="title">
+    <h1><span class="accent">LingSante 3.1 Flash</span> Visual Heart Attack</h1>
+    <p>From coronary plaque to myocardial infarction — interactive 3D teaching model</p>
+  </header>
+
+  <div id="hud">
+    <div class="hud-row"><span>View</span><b id="hudView">Beating heart</b></div>
+    <div class="meter"><div class="mhead"><span>Coronary flow</span><b id="mFlowV">100%</b></div>
+      <div class="bar"><i id="mFlow"></i></div></div>
+    <div class="meter"><div class="mhead"><span>Myocardial perfusion</span><b id="mPerfV">100%</b></div>
+      <div class="bar"><i id="mPerf"></i></div></div>
+    <div class="meter"><div class="mhead"><span>Myocardial injury</span><b id="mInjV">0%</b></div>
+      <div class="bar"><i id="mInj"></i></div></div>
+    <div class="hud-note">Relative indicators from the model — not measured physiological values.</div>
+  </div>
+
+  <aside id="clinical">
+    <span id="clinTag">Baseline</span>
+    <h2 id="clinTitle">Healthy coronary artery</h2>
+    <div id="clinBody"></div>
+  </aside>
+
+  <div id="ecgPanel">
+    <div class="ecg-head"><span>ECG · illustrative model</span><b id="ecgState">Healthy</b></div>
+    <canvas id="ecg"></canvas>
+    <div id="ecgLeads"></div>
+  </div>
+
+  <div id="timeline">
+    <button class="tbtn primary" id="btnPlay">Pause</button>
+    <button class="tbtn" id="btnNarrate">🔊 Narrate</button>
+    <button class="tbtn" id="btnReset">Reset</button>
+    <div id="states"></div>
+  </div>
+
+  <div class="hint">Drag to orbit · scroll to zoom · click a label to focus</div>
+
+  <div id="labelInfo"><h4 id="liTitle"></h4><p id="liBody"></p></div>
+
+  <div class="modal" id="limits">
+    <button class="close" data-close="limits">×</button>
+    <h2>Model limits &amp; assumptions</h2>
+    <div class="sub">What this visualization is — and is not</div>
+    <ul>
+      <li><b>Educational model.</b> All geometry, colors, flow speeds, ECG traces and the perfusion / injury meters are <b>illustrative relative changes</b>, not measured patient data. No absolute flows (mL·min⁻¹·g⁻¹), pressures or troponin values are implied.</li>
+      <li><b>Simplified anatomy.</b> Stylized proportions; valves, chordae, coronary microcirculation and veins are omitted or reduced; the heart is not patient-specific.</li>
+      <li><b>No collateral circulation.</b> Real hearts vary widely; collaterals can shrink the infarct and change the ECG. The model assumes none.</li>
+      <li><b>Idealized lesion.</b> A single proximal LAD lesion is modeled. A more distal lesion, a different artery (LCx/RCA), or multi-vessel disease shifts the territory, the ECG pattern and the prognosis.</li>
+      <li><b>ECG variability.</b> Lead placement, body habitus, prior infarction, LV hypertrophy, LBBB, pericarditis and early repolarization can mimic or mask ST changes. A single illustrative strip is never diagnostic.</li>
+      <li><b>Compressed timeline.</b> Real progression spans minutes to hours; occlusion-to-necrosis timing is variable (~20–40 min to irreversible injury, faster with no collaterals).</li>
+      <li><b>Salvage vs. scar is a model.</b> The split between recoverable and infarcted myocardium is an estimate; real salvage depends on time, collaterals and microvascular (no-)reflow.</li>
+    </ul>
+    <div class="xnote">Use this exhibit to teach mechanism and pattern recognition — not to diagnose or manage a patient.</div>
+  </div>
+
+  <div class="modal" id="refs">
+    <button class="close" data-close="refs">×</button>
+    <h2>References &amp; sources</h2>
+    <div class="sub">Reputable clinical sources behind the modeled anatomy and pathophysiology</div>
+    <ul class="refs">
+      <li>Libby P, Buring JE, Badimon L, et al. <b>Atherosclerosis.</b> Nat Rev Dis Primers. 2019;5:56.</li>
+      <li>Byrne RA, Rossello X, Coughlan JJ, et al. <b>2023 ESC Guidelines for the management of acute coronary syndromes.</b> Eur Heart J. 2023;44(38):3720–3826.</li>
+      <li><b>2025 ACC/AHA/ACEP/NAEMSP/SCAI Guideline for the Management of Patients With Acute Coronary Syndromes.</b> Circulation / J Am Coll Cardiol. 2025.</li>
+      <li>Braunwald E (ed). <b>Braunwald's Heart Disease: A Textbook of Cardiovascular Medicine.</b> 12th ed. Elsevier; 2022 — coronary anatomy, ACS pathophysiology, ECG in STEMI.</li>
+      <li>Standring S (ed). <b>Gray's Anatomy: The Anatomical Basis of Clinical Practice.</b> 42nd ed. Elsevier; 2021 — coronary arterial anatomy and myocardial territories.</li>
+      <li>Reimer KA, Jennings RB. <b>The "wavefront phenomenon" of myocardial ischemic cell death.</b> Lab Invest. 1979;40:633–644.</li>
+    </ul>
+    <div class="xnote"><b>Illustrative assumptions:</b> single proximal LAD lesion; no collaterals; relative (not absolute) flow/perfusion/ECG values; compressed time course; stylized anatomy. See “Model limits &amp; assumptions”.</div>
+    <div class="xnote"><b>Narration audio credit:</b> This audio was created with Boson AI's Higgs Audio — <a href="https://www.boson.ai/higgs-audio" target="_blank" rel="noopener">https://www.boson.ai/higgs-audio</a>.</div>
+  </div>
+
+  <div id="toast"></div>
+  <div id="fallback">The 3D view could not start. Reload this page in a browser with WebGL enabled.</div>
+</div>
+
+<script>
+  // Show a message if the 3D view fails to start.
+  window.__lingsanteBooted = false;
+  setTimeout(function(){
+    if(!window.__lingsanteBooted){
+      var f = document.getElementById('fallback');
+      if(f) f.style.display = 'block';
+    }
+  }, 9000);
+</script>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three-0.160.0/three.module.min.js",
+    "three/addons/controls/OrbitControls.js": "./vendor/three-0.160.0/OrbitControls.js"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+/* ============================================================
+   LingSante — Inside a Heart Attack
+   Single-file Three.js teaching model: heart view, LAD cutaway,
+   downstream consequences, 5-state disease progression.
+   ============================================================ */
+
+const clamp = (v,a,b)=>Math.min(b,Math.max(a,v));
+const lerp  = (a,b,t)=>a+(b-a)*t;
+const sstep = (a,b,x)=>{const t=clamp((x-a)/(b-a),0,1); return t*t*(3-2*t);};
+const easeIO = t=>t<0.5 ? 4*t*t*t : 1-Math.pow(-2*t+2,3)/2;
+const V3 = (x,y,z)=>new THREE.Vector3(x,y,z);
+const gauss = (x,mu,s)=>{const d=(x-mu)/s; return Math.exp(-d*d);};
+
+/* ---------- renderer / scenes / camera ---------- */
+const canvas = document.getElementById('gl');
+const renderer = new THREE.WebGLRenderer({canvas, antialias:true});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.06;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const sceneHeart  = new THREE.Scene();
+sceneHeart.background  = new THREE.Color(0x060b16);
+sceneHeart.fog = new THREE.FogExp2(0x060b16, 0.026);
+const sceneArtery = new THREE.Scene();
+sceneArtery.background = new THREE.Color(0x070d1a);
+sceneArtery.fog = new THREE.FogExp2(0x070d1a, 0.010);
+
+const camera = new THREE.PerspectiveCamera(42, window.innerWidth/window.innerHeight, 0.1, 500);
+camera.position.set(4.4, 1.9, 7.4);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.07;
+controls.rotateSpeed = 0.75;
+controls.zoomSpeed = 0.85;
+controls.target.set(0, 0.55, 0);
+controls.minDistance = 3.2;
+controls.maxDistance = 18;
+
+/* ---------- environment (custom, version-safe PMREM) ---------- */
+function makeEnvironment(){
+  const s = new THREE.Scene();
+  const shell = new THREE.Mesh(
+    new THREE.BoxGeometry(40,40,40),
+    new THREE.MeshBasicMaterial({color:0x141e30, side:THREE.BackSide}));
+  s.add(shell);
+  const panels = [
+    {c:0xfff1de, k:26, p:[ 0, 9, 0],  r:[Math.PI/2,0,0],        w:11, h:7},
+    {c:0x6fd8ff, k:13, p:[-11, 3, 7], r:[0, Math.PI/3.1, 0],    w:8,  h:8},
+    {c:0xff5a68, k:7,  p:[ 11, 2,-7], r:[0,-Math.PI/3.1, 0],    w:8,  h:8},
+    {c:0x9fd0ff, k:5,  p:[ 0,-9, 4],  r:[-Math.PI/2,0,0],       w:12, h:6}
+  ];
+  for(const q of panels){
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(q.w,q.h),
+      new THREE.MeshBasicMaterial({color:0xffffff}));
+    m.material.color.setHex(q.c).multiplyScalar(q.k);
+    m.position.set(q.p[0],q.p[1],q.p[2]);
+    m.rotation.set(q.r[0],q.r[1],q.r[2]);
+    s.add(m);
+  }
+  return s;
+}
+const pmrem = new THREE.PMREMGenerator(renderer);
+const envTex = pmrem.fromScene(makeEnvironment(), 0.03).texture;
+sceneHeart.environment = envTex;
+sceneArtery.environment = envTex;
+
+/* ---------- lights ---------- */
+function addLights(scene, shadow){
+  scene.add(new THREE.AmbientLight(0x2a3a55, 0.55));
+  const key = new THREE.DirectionalLight(0xfff0dd, 2.1);
+  key.position.set(6, 9, 7);
+  if(shadow){
+    key.castShadow = true;
+    key.shadow.mapSize.set(1024,1024);
+    key.shadow.camera.near = 1; key.shadow.camera.far = 40;
+    key.shadow.camera.left=-8; key.shadow.camera.right=8;
+    key.shadow.camera.top=8; key.shadow.camera.bottom=-8;
+    key.shadow.bias = -0.0006;
+  }
+  scene.add(key);
+  const fill = new THREE.DirectionalLight(0x5fc8ff, 0.85);
+  fill.position.set(-7, 3, 5); scene.add(fill);
+  const rim = new THREE.DirectionalLight(0xff5566, 1.15);
+  rim.position.set(-4, 2, -8); scene.add(rim);
+  return {key, fill, rim};
+}
+addLights(sceneHeart, true);
+addLights(sceneArtery, false);
+const arteryGlow = new THREE.PointLight(0xff4040, 1.0, 16, 2.0);
+arteryGlow.position.set(45, 0.5, -0.8);
+sceneArtery.add(arteryGlow);
+const arteryCool = new THREE.PointLight(0x59c8ff, 0.55, 18, 2.0);
+arteryCool.position.set(45, 3.5, 6);
+sceneArtery.add(arteryCool);
+
+/* studio floor for the heart view (shadow catcher) */
+const floor = new THREE.Mesh(
+  new THREE.CircleGeometry(14, 48),
+  new THREE.ShadowMaterial({opacity:0.35}));
+floor.rotation.x = -Math.PI/2;
+floor.position.y = -3.3;
+floor.receiveShadow = true;
+sceneHeart.add(floor);
+/* ============================================================
+   HEART — procedural anatomy
+   ============================================================ */
+const HEART = {};
+
+/* LV shape: unit sphere → tapered, apex-swept ventricle (base y=+1, apex y=-1) */
+function deformLV(geo){
+  const pos = geo.attributes.position;
+  for(let i=0;i<pos.count;i++){
+    let x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const t = clamp((1-y)/2, 0, 1);              // 0 at base → 1 at apex
+    const taper = 1 - 0.52*Math.pow(t,1.7);
+    const bulge = 1 + 0.10*Math.sin(Math.PI*Math.min(t*1.15,1));
+    x = x*taper*bulge; z = z*taper*bulge;
+    x += -0.34*t*t;                              // apex sweeps left
+    z +=  0.10*t*t;                              // apex tips forward
+    pos.setXYZ(i, x*1.12, y*1.42, z*1.12);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/* organic mottling of the myocardium via vertex colors */
+function mottle(geo, hex, amp){
+  const base = new THREE.Color(hex);
+  const pos = geo.attributes.position;
+  const colors = new Float32Array(pos.count*3);
+  const c = new THREE.Color();
+  for(let i=0;i<pos.count;i++){
+    const x=pos.getX(i), y=pos.getY(i), z=pos.getZ(i);
+    const n = 0.5 + 0.5*Math.sin(x*7.3+y*5.1)*Math.sin(z*6.7-y*4.3)*Math.sin((x+z)*3.9);
+    c.copy(base).multiplyScalar(1-amp+amp*2*n);
+    colors[i*3]=c.r; colors[i*3+1]=c.g; colors[i*3+2]=c.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors,3));
+  return geo;
+}
+
+function tube(pts, radius, mat, segs, rad){
+  const curve = new THREE.CatmullRomCurve3(pts);
+  const geo = new THREE.TubeGeometry(curve, segs||64, radius, rad||14, false);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true;
+  return {mesh, curve};
+}
+
+/* LAD-supplied territory patch on the anterior LV wall (phi = +z is anterior) */
+function makePatch(phiStart, phiLength, thetaStart, thetaLength, mat){
+  const geo = new THREE.SphereGeometry(1, 48, 32, phiStart, phiLength, thetaStart, thetaLength);
+  deformLV(geo);
+  const pos = geo.attributes.position;
+  for(let i=0;i<pos.count;i++){
+    pos.setXYZ(i, pos.getX(i)*1.030, pos.getY(i)*1.026, pos.getZ(i)*1.030);
+  }
+  geo.computeVertexNormals();
+  const nrm = geo.attributes.normal;
+  for(let i=0;i<pos.count;i++){
+    pos.setXYZ(i, pos.getX(i)+nrm.getX(i)*0.022, pos.getY(i)+nrm.getY(i)*0.022, pos.getZ(i)+nrm.getZ(i)*0.022);
+  }
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+function buildHeart(){
+  const group  = new THREE.Group();
+  const myo    = new THREE.Group();   // contracts / twists
+  const vessels= new THREE.Group();   // scales with the whole heart
+  group.add(myo, vessels);
+
+  const myoMat  = new THREE.MeshStandardMaterial({vertexColors:true, roughness:0.44, metalness:0.06, envMapIntensity:0.95});
+  const myoMat2 = new THREE.MeshStandardMaterial({vertexColors:true, roughness:0.52, metalness:0.05, side:THREE.DoubleSide});
+  const atrMat  = new THREE.MeshStandardMaterial({vertexColors:true, roughness:0.55, metalness:0.05});
+
+  /* left ventricle */
+  const lvGeo = mottle(deformLV(new THREE.SphereGeometry(1, 96, 64)), 0x9e1b26, 0.17);
+  const lv = new THREE.Mesh(lvGeo, myoMat);
+  lv.castShadow = true; lv.receiveShadow = true;
+  myo.add(lv);
+
+  /* right ventricle — partial shell hugging the anterior-right of the LV */
+  const rvGeo = mottle(new THREE.SphereGeometry(1, 56, 36, 0, Math.PI*1.5), 0x8e2230, 0.15);
+  const rv = new THREE.Mesh(rvGeo, myoMat2);
+  rv.scale.set(1.05, 1.25, 0.90);
+  rv.position.set(0.40, -0.05, 0.28);
+  rv.rotation.y = -0.35;
+  rv.castShadow = true;
+  myo.add(rv);
+
+  /* atria */
+  const laGeo = mottle(new THREE.SphereGeometry(1, 40, 28), 0x8a2a34, 0.13);
+  const la = new THREE.Mesh(laGeo, atrMat);
+  la.scale.set(0.62, 0.55, 0.52); la.position.set(-0.34, 1.30, -0.32);
+  const raGeo = mottle(new THREE.SphereGeometry(1, 40, 28), 0x8a2a34, 0.13);
+  const ra = new THREE.Mesh(raGeo, atrMat);
+  ra.scale.set(0.66, 0.58, 0.54); ra.position.set(0.46, 1.24, 0.05);
+  myo.add(la, ra);
+
+  /* great vessels */
+  const aortaMat = new THREE.MeshStandardMaterial({color:0xd0625a, roughness:0.38, metalness:0.06, envMapIntensity:0.9});
+  const paMat    = new THREE.MeshStandardMaterial({color:0x8a4a5e, roughness:0.42, metalness:0.06});
+  const artMat   = new THREE.MeshStandardMaterial({color:0xd8403c, roughness:0.30, metalness:0.05,
+                    emissive:0x3a0a0c, emissiveIntensity:0.55});
+  const veinMat  = new THREE.MeshStandardMaterial({color:0x44559a, roughness:0.40, metalness:0.05});
+
+  const aorta = tube([
+    V3(0.28,1.56,0.06), V3(0.32,2.14,0.02), V3(0.08,2.60,-0.12), V3(-0.46,2.80,-0.34),
+    V3(-1.06,2.74,-0.56), V3(-1.56,2.42,-0.74), V3(-1.76,1.84,-0.82), V3(-1.80,1.20,-0.86)
+  ], 0.30, aortaMat, 80, 20);
+  vessels.add(aorta.mesh);
+
+  const arch = [
+    [V3(-0.30,2.78,-0.30), V3(0.02,3.34,-0.26)],
+    [V3(-0.52,2.80,-0.40), V3(-0.62,3.40,-0.46)],
+    [V3(-0.86,2.74,-0.52), V3(-1.24,3.30,-0.66)]
+  ];
+  for(const a of arch) vessels.add(tube(a, 0.11, aortaMat, 24, 10).mesh);
+
+  const pa = tube([V3(0.40,1.16,0.56), V3(0.28,1.74,0.46), V3(0.02,2.02,0.32)], 0.24, paMat, 40, 16);
+  vessels.add(pa.mesh);
+  vessels.add(tube([V3(0.02,2.02,0.32), V3(-0.72,1.98,0.06)], 0.15, paMat, 20, 10).mesh);
+  vessels.add(tube([V3(0.02,2.02,0.32), V3(0.80,1.94,0.34)], 0.15, paMat, 20, 10).mesh);
+
+  /* coronary arteries */
+  const ladCurve = new THREE.CatmullRomCurve3([
+    V3(-0.26,1.50,0.46), V3(-0.44,1.14,0.78), V3(-0.36,0.54,0.96), V3(-0.27,-0.12,1.00),
+    V3(-0.20,-0.72,0.86), V3(-0.14,-1.26,0.60), V3(-0.10,-1.56,0.32)
+  ]);
+  const lad = new THREE.Mesh(new THREE.TubeGeometry(ladCurve, 72, 0.075, 12, false), artMat);
+  lad.castShadow = true;
+  vessels.add(lad);
+
+  vessels.add(tube([V3(-0.02,1.60,0.24), V3(-0.26,1.50,0.46)], 0.085, artMat, 16, 10).mesh); // left main
+  vessels.add(tube([V3(-0.40,0.90,0.88), V3(-0.80,0.62,0.80), V3(-1.05,0.40,0.66)], 0.05, artMat, 24, 8).mesh); // D1
+  vessels.add(tube([V3(-0.30,0.28,0.98), V3(-0.72,-0.02,0.88), V3(-0.98,-0.28,0.72)], 0.05, artMat, 24, 8).mesh); // D2
+  vessels.add(tube([V3(-0.26,1.50,0.46), V3(-0.70,1.26,0.30), V3(-1.08,0.86,-0.04), V3(-1.32,0.36,-0.28)], 0.06, artMat, 40, 10).mesh); // LCx
+  vessels.add(tube([V3(0.40,1.56,0.22), V3(0.94,1.26,-0.04), V3(1.24,0.72,-0.34),
+                    V3(1.06,0.14,-0.54), V3(0.62,-0.34,-0.58), V3(0.22,-0.74,-0.44)], 0.075, artMat, 56, 12).mesh); // RCA
+  vessels.add(tube([V3(-0.22,1.18,-0.58), V3(-0.88,0.72,-0.84), V3(-1.20,0.10,-0.88), V3(-0.92,-0.52,-0.74)],
+                   0.09, veinMat, 40, 10).mesh); // coronary sinus
+
+  /* LAD territory: salvageable (mid-anterior) + infarct-prone (apical) patches */
+  const phiA = Math.PI/2 - 0.85, phiL = 1.70;
+  HEART.salvageMat = new THREE.MeshStandardMaterial({color:0xb4202c, roughness:0.42, metalness:0.05,
+    transparent:true, opacity:0.94, emissive:0x40060a, emissiveIntensity:0.5,
+    polygonOffset:true, polygonOffsetFactor:-2, polygonOffsetUnits:-2});
+  HEART.infarctMat = HEART.salvageMat.clone();
+  HEART.infarctMat.color = new THREE.Color(0xb4202c);
+  HEART.salvage  = makePatch(phiA, phiL, 0.30, 1.15, HEART.salvageMat);
+  HEART.infarct  = makePatch(phiA, phiL, 1.45, 1.25, HEART.infarctMat);
+  myo.add(HEART.salvage, HEART.infarct);
+
+  /* surface bulge marking the culprit plaque on the proximal LAD */
+  HEART.plaqueBulge = new THREE.Mesh(
+    new THREE.SphereGeometry(1, 24, 18),
+    new THREE.MeshStandardMaterial({color:0xc97a2a, roughness:0.5, metalness:0.05,
+      emissive:0x4a2406, emissiveIntensity:0.5, transparent:true, opacity:0.9}));
+  const lesionU = 0.22;
+  HEART.lesionU = lesionU;
+  const lp = ladCurve.getPointAt(lesionU), lt = ladCurve.getTangentAt(lesionU);
+  HEART.plaqueBulge.position.copy(lp);
+  HEART.plaqueBulge.scale.set(0.30, 0.20, 0.16);
+  HEART.plaqueBulge.quaternion.setFromUnitVectors(V3(0,1,0), lt.normalize());
+  HEART.plaqueBulge.visible = false;
+  vessels.add(HEART.plaqueBulge);
+
+  /* coronary blood-flow particles along the modeled vessels */
+  HEART.ladFlow  = makeFlowOnCurve(ladCurve, 200, 0.040, 0xff5a4a, 0x9a1414);
+  HEART.rcaFlow  = makeFlowOnCurve(new THREE.CatmullRomCurve3([
+      V3(0.40,1.56,0.22), V3(0.94,1.26,-0.04), V3(1.24,0.72,-0.34), V3(1.06,0.14,-0.54),
+      V3(0.62,-0.34,-0.58), V3(0.22,-0.74,-0.44)]), 70, 0.034, 0xff6a5a, 0x8a1010);
+  HEART.lcxFlow  = makeFlowOnCurve(new THREE.CatmullRomCurve3([
+      V3(-0.26,1.50,0.46), V3(-0.70,1.26,0.30), V3(-1.08,0.86,-0.04), V3(-1.32,0.36,-0.28)]), 70, 0.034, 0xff6a5a, 0x8a1010);
+  vessels.add(HEART.ladFlow.mesh, HEART.rcaFlow.mesh, HEART.lcxFlow.mesh);
+
+  HEART.group = group; HEART.myo = myo; HEART.vessels = vessels; HEART.ladCurve = ladCurve;
+  sceneHeart.add(group);
+}
+
+/* instanced particles travelling along a curve */
+function makeFlowOnCurve(curve, count, size, colorHex, emissiveHex){
+  const geo = new THREE.SphereGeometry(size, 8, 6);
+  const mat = new THREE.MeshStandardMaterial({color:colorHex, emissive:emissiveHex,
+    emissiveIntensity:1.4, roughness:0.4, metalness:0.0});
+  const mesh = new THREE.InstancedMesh(geo, mat, count);
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.frustumCulled = false;
+  const data = [];
+  for(let i=0;i<count;i++) data.push({u:Math.random(), s:0.7+Math.random()*0.6, j:(Math.random()-0.5)*0.05});
+  return {mesh, data, curve, count};
+}
+function updateFlowOnCurve(f, dt, speedFn){
+  const m = new THREE.Matrix4(), p = new THREE.Vector3(),
+        q = new THREE.Quaternion(), s = new THREE.Vector3(1,1,1);
+  for(let i=0;i<f.count;i++){
+    const d = f.data[i];
+    d.u = (d.u + speedFn(d.u)*dt*d.s*0.14) % 1;
+    d.u = ((d.u % 1) + 1) % 1;   // keep u in [0,1): getPointAt() NaNs outside this range
+    f.curve.getPointAt(d.u, p);
+    p.x += d.j; p.y += d.j*0.7; p.z += d.j*0.7;
+    m.compose(p, q, s);
+    f.mesh.setMatrixAt(i, m);
+  }
+  f.mesh.instanceMatrix.needsUpdate = true;
+}
+
+buildHeart();
+/* ============================================================
+   ARTERY — longitudinal cutaway of the proximal LAD
+   Axis = X, lumen opening faces +Z (camera), back wall at -Z.
+   ============================================================ */
+const ARTERY = {};
+const ART = { L:26, Ro:3.2, Ri:2.45, cx:45, occlFront:-1.9 };
+
+function halfCylinder(r, len, seg){
+  const g = new THREE.CylinderGeometry(r, r, len, seg||96, 1, true, Math.PI/2, Math.PI);
+  g.rotateZ(-Math.PI/2);            // axis Y → X
+  return g;
+}
+function blobGeo(detail, seed){
+  const geo = new THREE.IcosahedronGeometry(1, detail||2);
+  const pos = geo.attributes.position, v = new THREE.Vector3();
+  for(let i=0;i<pos.count;i++){
+    v.set(pos.getX(i), pos.getY(i), pos.getZ(i));
+    const n = 0.22*Math.sin(v.x*3.1+seed) + 0.18*Math.sin(v.y*4.3+seed*1.7) + 0.16*Math.sin(v.z*3.7+seed*0.6);
+    v.multiplyScalar(1+n);
+    pos.setXYZ(i, v.x, v.y, v.z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+function biconcaveGeo(){
+  const R=0.34, h=0.075, N=14, pts=[];
+  for(let i=0;i<=N;i++){const r=R*i/N; pts.push(new THREE.Vector2(r, -h*(0.35+0.65*Math.pow(r/R,2))));}
+  for(let i=N;i>=0;i--){const r=R*i/N; pts.push(new THREE.Vector2(r,  h*(0.35+0.65*Math.pow(r/R,2))));}
+  return new THREE.LatheGeometry(pts, 18);
+}
+
+function buildArtery(){
+  const g = new THREE.Group();
+  g.position.set(ART.cx, 0, 0);
+  sceneArtery.add(g);
+  ARTERY.group = g;
+
+  /* vessel wall: translucent outer media + inner intima + two solid cut faces */
+  const wallMat = new THREE.MeshPhysicalMaterial({color:0xcf7d74, roughness:0.28, metalness:0.0,
+    transmission:0.62, thickness:2.0, ior:1.38, side:THREE.DoubleSide, envMapIntensity:1.1});
+  const innerMat = new THREE.MeshStandardMaterial({color:0xe9c0b8, roughness:0.6, metalness:0.0,
+    transparent:true, opacity:0.45, side:THREE.DoubleSide, depthWrite:false});
+  const cutMat = new THREE.MeshStandardMaterial({color:0xf0d5cd, roughness:0.72, metalness:0.0,
+    side:THREE.DoubleSide, emissive:0x2a1410, emissiveIntensity:0.35});
+
+  ARTERY.wallOuter = new THREE.Mesh(halfCylinder(ART.Ro, ART.L, 96), wallMat);
+  ARTERY.wallInner = new THREE.Mesh(halfCylinder(ART.Ri, ART.L, 96), innerMat);
+  g.add(ARTERY.wallOuter, ARTERY.wallInner);
+
+  for(const sy of [1,-1]){
+    const f = new THREE.Mesh(new THREE.PlaneGeometry(ART.L, ART.Ro-ART.Ri), cutMat);
+    f.position.set(0, sy*(ART.Ri+ART.Ro)/2, 0);
+    g.add(f);
+  }
+
+  /* atherosclerotic plaque: translucent atheroma shell + amber lipid core + fibrous cap */
+  const shellGeo = new THREE.SphereGeometry(1, 44, 26, 0, Math.PI*2, 0, Math.PI/2);
+  shellGeo.rotateX(Math.PI/2);                       // bulge axis +Y → +Z
+  ARTERY.plaque = new THREE.Mesh(shellGeo, new THREE.MeshStandardMaterial({
+    color:0xb06a3a, roughness:0.55, metalness:0.05, transparent:true, opacity:0.88,
+    emissive:0x3a1c06, emissiveIntensity:0.35}));
+  ARTERY.plaque.scale.set(2.6, 1.9, 1.9);
+  ARTERY.plaque.position.set(0, 0, -(ART.Ri)+0.25);
+  g.add(ARTERY.plaque);
+
+  ARTERY.core = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20),
+    new THREE.MeshStandardMaterial({color:0xd08a2e, roughness:0.45, metalness:0.05,
+      emissive:0x8a4a10, emissiveIntensity:0.9, transparent:true, opacity:0.95}));
+  ARTERY.core.scale.set(2.0, 1.25, 1.05);
+  ARTERY.core.position.set(0, 0, -2.05);
+  g.add(ARTERY.core);
+
+  const capMat = new THREE.MeshStandardMaterial({color:0xf3e6d8, roughness:0.5, metalness:0.02,
+    transparent:true, opacity:0.78, emissive:0x2a2418, emissiveIntensity:0.3, side:THREE.DoubleSide});
+  const capGeoA = new THREE.SphereGeometry(1.06, 28, 18, Math.PI, Math.PI, 0, Math.PI/2); capGeoA.rotateX(Math.PI/2);
+  const capGeoB = new THREE.SphereGeometry(1.06, 28, 18, 0, Math.PI, 0, Math.PI/2); capGeoB.rotateX(Math.PI/2);
+  ARTERY.capA = new THREE.Mesh(capGeoA, capMat);
+  ARTERY.capB = new THREE.Mesh(capGeoB, capMat);
+  ARTERY.capA.scale.set(2.6, 1.9, 1.9); ARTERY.capB.scale.set(2.6, 1.9, 1.9);
+  ARTERY.capA.position.set(0, 0, -2.2);  ARTERY.capB.position.set(0, 0, -2.2);
+  g.add(ARTERY.capA, ARTERY.capB);
+
+  /* platelet-rich thrombus + pale platelet head */
+  ARTERY.thrombus = new THREE.Mesh(blobGeo(4, 1.3),
+    new THREE.MeshStandardMaterial({color:0x7d1418, roughness:0.78, metalness:0.02,
+      emissive:0x2a0505, emissiveIntensity:0.5}));
+  ARTERY.thrombus.scale.set(2.9, 2.0, 1.55);
+  ARTERY.thrombus.position.set(-0.3, 0, -0.35);
+  g.add(ARTERY.thrombus);
+
+  ARTERY.thrombusHead = new THREE.Mesh(blobGeo(3, 4.1),
+    new THREE.MeshStandardMaterial({color:0xe6d6c2, roughness:0.6, metalness:0.02,
+      emissive:0x3a2c18, emissiveIntensity:0.4}));
+  ARTERY.thrombusHead.scale.set(1.3, 1.1, 1.0);
+  ARTERY.thrombusHead.position.set(-2.3, 0.1, -0.15);
+  g.add(ARTERY.thrombusHead);
+
+  /* PCI stent, deployed at reperfusion */
+  const stentGeo = new THREE.CylinderGeometry(1.75, 1.75, 4.6, 20, 3, true);
+  stentGeo.rotateZ(-Math.PI/2);
+  ARTERY.stent = new THREE.Mesh(stentGeo,
+    new THREE.MeshStandardMaterial({color:0xc3ccd6, metalness:0.95, roughness:0.28, wireframe:true,
+      emissive:0x2a3440, emissiveIntensity:0.4}));
+  ARTERY.stent.position.set(0, 0, -0.35);
+  g.add(ARTERY.stent);
+  ARTERY.stentRings = [];
+  const ringGeo = new THREE.TorusGeometry(1.75, 0.05, 8, 40);
+  ringGeo.rotateY(Math.PI/2);
+  for(const rx of [-2.2, 0, 2.2]){
+    const r = new THREE.Mesh(ringGeo, new THREE.MeshStandardMaterial({color:0xd6dee8, metalness:0.95, roughness:0.22}));
+    r.position.set(rx, 0, -0.35);
+    g.add(r); ARTERY.stentRings.push(r);
+  }
+
+  /* red blood cells — instanced biconcave discs */
+  ARTERY.rbcCount = 240;
+  ARTERY.rbc = new THREE.InstancedMesh(biconcaveGeo(),
+    new THREE.MeshStandardMaterial({color:0xc2222c, roughness:0.35, metalness:0.05,
+      emissive:0x2a0608, emissiveIntensity:0.7}), ARTERY.rbcCount);
+  ARTERY.rbc.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  ARTERY.rbc.frustumCulled = false;
+  ARTERY.rbcData = [];
+  for(let i=0;i<ARTERY.rbcCount;i++){
+    ARTERY.rbcData.push({x:(Math.random()-0.5)*ART.L, a:Math.random()*Math.PI*2,
+      d:Math.sqrt(Math.random())*1.85, s:0.75+Math.random()*0.5,
+      spin:(Math.random()-0.5)*2.4, ph:Math.random()*6.28});
+  }
+  g.add(ARTERY.rbc);
+
+  /* luminous flow particles */
+  ARTERY.glowCount = 320;
+  ARTERY.glowPos = new Float32Array(ARTERY.glowCount*3);
+  ARTERY.glowData = [];
+  for(let i=0;i<ARTERY.glowCount;i++){
+    ARTERY.glowData.push({x:(Math.random()-0.5)*ART.L, a:Math.random()*Math.PI*2,
+      d:Math.sqrt(Math.random())*1.9, s:0.7+Math.random()*0.6});
+  }
+  const ggeo = new THREE.BufferGeometry();
+  ggeo.setAttribute('position', new THREE.BufferAttribute(ARTERY.glowPos, 3));
+  ARTERY.glow = new THREE.Points(ggeo, new THREE.PointsMaterial({color:0xff7a5a, size:0.075,
+    transparent:true, opacity:0.7, blending:THREE.AdditiveBlending, depthWrite:false, sizeAttenuation:true}));
+  ARTERY.glow.frustumCulled = false;
+  g.add(ARTERY.glow);
+}
+
+/* per-cell flow factor: stenosis accelerates, occlusion blocks */
+function rbcFactor(x, occluded){
+  if(occluded) return x < ART.occlFront ? 0.55 : 0.02;
+  return Math.abs(x) < 2.6 ? 1.5 : 1.0;
+}
+
+function updateArtery(dt, p, occluded, t){
+  const spd = 2.7 * (occluded ? 1 : p.flow);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(),
+        pos = new THREE.Vector3(), scl = new THREE.Vector3();
+
+  for(let i=0;i<ARTERY.rbcCount;i++){
+    const r = ARTERY.rbcData[i];
+    let nx = r.x + spd*rbcFactor(r.x, occluded)*dt*r.s;
+    if(occluded){
+      if(r.x < ART.occlFront && nx >= ART.occlFront) nx = ART.occlFront - 0.03*Math.abs(Math.sin(r.ph));
+      else if(r.x >= ART.occlFront) nx = r.x + 0.05*dt*Math.sin(r.ph + t*2.0);
+    }
+    if(nx > ART.L/2) nx -= ART.L;
+    r.x = nx;
+    r.a += 0.12*dt*r.spin;
+    let y = Math.cos(r.a)*r.d, z = Math.sin(r.a)*r.d;
+    if(Math.abs(r.x) < 2.7 && z < -0.35) z = -0.35 + 0.05*Math.sin(r.x*1.7 + r.ph);
+    pos.set(r.x, y, z);
+    e.set(r.spin*r.ph + t*0.4, r.x*0.35, r.a);
+    q.setFromEuler(e);
+    scl.setScalar(r.s);
+    m.compose(pos, q, scl);
+    ARTERY.rbc.setMatrixAt(i, m);
+  }
+  ARTERY.rbc.instanceMatrix.needsUpdate = true;
+
+  for(let i=0;i<ARTERY.glowCount;i++){
+    const d = ARTERY.glowData[i];
+    let nx = d.x + spd*rbcFactor(d.x, occluded)*dt*d.s*1.1;
+    if(occluded){
+      if(d.x < ART.occlFront && nx >= ART.occlFront) nx = ART.occlFront - 0.02;
+      else if(d.x >= ART.occlFront) nx = d.x;
+    }
+    if(nx > ART.L/2) nx -= ART.L;
+    d.x = nx;
+    ARTERY.glowPos[i*3]   = d.x;
+    ARTERY.glowPos[i*3+1] = Math.cos(d.a)*d.d;
+    ARTERY.glowPos[i*3+2] = Math.sin(d.a)*d.d;
+  }
+  ARTERY.glow.geometry.attributes.position.needsUpdate = true;
+  ARTERY.glow.material.opacity = 0.12 + 0.72*(occluded ? 0.15 : p.flow);
+
+  /* plaque / cap / core / thrombus / stent from state params */
+  const grow = p.plaque;
+  ARTERY.plaque.scale.set(lerp(0.45,2.6,grow), lerp(0.45,1.9,grow), lerp(0.30,1.9,grow));
+  ARTERY.plaque.material.opacity = 0.35 + 0.53*grow;
+  ARTERY.core.material.opacity = 0.25 + 0.7*p.core;
+  ARTERY.core.material.emissiveIntensity = 0.35 + 0.75*p.core;
+
+  const open = 1 - p.cap;
+  ARTERY.capA.position.set( 0.30*open,  0.62*open, -2.2);
+  ARTERY.capB.position.set(-0.30*open, -0.62*open, -2.2);
+  ARTERY.capA.rotation.x =  0.45*open;
+  ARTERY.capB.rotation.x = -0.45*open;
+  ARTERY.capA.material.opacity = 0.78 - 0.35*open;
+  ARTERY.capB.material.opacity = 0.78 - 0.35*open;
+
+  const th = p.thrombus;
+  const ts = 0.02 + 0.98*easeIO(th);
+  ARTERY.thrombus.scale.set(2.9*ts, 2.0*ts, 1.55*ts);
+  ARTERY.thrombus.position.set(-0.3, 0, -0.35 + 0.4*(1-th));
+  ARTERY.thrombusHead.scale.set(1.3*ts, 1.1*ts, 1.0*ts);
+  ARTERY.thrombusHead.position.set(-2.3, 0.1, -0.15 + 0.3*(1-th));
+
+  const st = p.stent;
+  const ss = 0.001 + 0.999*easeIO(st);
+  ARTERY.stent.scale.setScalar(ss);
+  for(const r of ARTERY.stentRings) r.scale.setScalar(ss);
+
+  arteryGlow.intensity = 0.5 + 1.3*(occluded ? 0.12 : p.flow);
+}
+
+buildArtery();
+/* ============================================================
+   STATES — five-stage disease progression
+   ============================================================ */
+const VIEWS = {
+  heart:  {pos:V3(4.4,1.9,7.4),  tgt:V3(0,0.55,0),     min:3.2, max:18, label:'Beating heart'},
+  artery: {pos:V3(45,1.5,10.6),  tgt:V3(45,0.1,-0.3),  min:3.5, max:26, label:'Inside the proximal LAD'}
+};
+const STATE_ORDER = ['healthy','plaque','rupture','occlusion','reperfusion'];
+
+const STATES = {
+  healthy:{
+    name:'Healthy', view:'heart', dur:7, tag:'Baseline · no stenosis',
+    toast:'Normal coronary flow — no plaque',
+    p:{flow:1,plaque:0,cap:1,core:0.2,thrombus:0,perfusion:1,injury:0,salvage:1,infarct:0,st:0,tw:1,qw:0,grow:0,stent:0},
+    col:{salvage:0xb4202c, infarct:0xb4202c}, occluded:false,
+    title:'Healthy coronary artery & myocardium',
+    anatomy:[
+      'The left main coronary artery arises from the left aortic sinus and bifurcates into the <b>LAD</b> (anterior interventricular groove) and the <b>LCx</b> (left atrioventricular groove); the <b>RCA</b> runs in the right AV groove.',
+      'The proximal LAD feeds the anterior LV wall, the anterior septum and the apex — the largest myocardial territory at risk in this model.',
+      'Resting epicardial flow is ≈1 mL·min⁻¹·g⁻¹ (illustrative); endothelium-derived nitric oxide keeps the vessel dilated and autoregulation matches supply to demand.'
+    ],
+    distinction:[
+      'No atheroma, no thrombosis, no stenosis: the lumen is unobstructed and the myocardium is uniformly perfused.',
+      'Ischemia is absent at rest and with demand — the difference from chronic stenosis is flow reserve, not flow at rest.'
+    ],
+    mechanism:'No plaque, no thrombus. Flow is continuous and myocardial perfusion matches metabolic demand.',
+    leads:'Normal sinus rhythm. No ST-segment deviation in any lead; no Q waves.',
+    ecg:'<b>II:</b> normal P-QRS-T &nbsp;·&nbsp; <b>V4:</b> normal, isoelectric ST'
+  },
+  plaque:{
+    name:'Stable plaque', view:'artery', dur:8, tag:'Chronic · flow-limited stenosis',
+    toast:'Stable plaque — lumen narrowed, flow reserve exhausted',
+    p:{flow:0.75,plaque:1,cap:1,core:0.5,thrombus:0,perfusion:0.88,injury:0,salvage:1,infarct:0,st:0,tw:0.9,qw:0,grow:0.6,stent:0},
+    col:{salvage:0xa83a34, infarct:0xa83a34}, occluded:false,
+    title:'Stable atherosclerotic plaque — partial stenosis',
+    anatomy:[
+      'An atheroma = <b>lipid-rich necrotic core</b> + <b>fibrous cap</b> + inflammatory cells. Positive remodeling preserves the lumen until the plaque occupies ~40% of vessel area.',
+      'At this severity (≈60–70% area stenosis) <b>coronary flow reserve is exhausted</b>: resting flow is near-normal, but exercise or tachycardia outruns supply.',
+      'Endothelium is dysfunctional (less NO, more adhesion molecules) but the cap is intact — no thrombus forms at rest.'
+    ],
+    distinction:[
+      '<b>Chronic stenosis</b> limits flow reserve and causes demand-driven, reversible ischemia (stable angina).',
+      'It is not the same as <b>acute thrombosis</b>: the cap is intact, platelets are not activated, and the event is triggered by rupture, not by narrowing alone.'
+    ],
+    mechanism:'A stable plaque narrows the lumen and caps flow reserve. Ischemia is demand-driven and reversible; the danger is that the cap can still rupture.',
+    leads:'Usually normal at rest. With stress, ST depression may appear (subendocardial ischemia) — not modeled as a fixed trace.',
+    ecg:'<b>II:</b> normal at rest &nbsp;·&nbsp; <b>V4:</b> normal at rest; ST depression only under stress'
+  },
+  rupture:{
+    name:'Plaque rupture', view:'artery', dur:8, tag:'Acute · unstable',
+    toast:'Fibrous cap ruptures — platelet-rich thrombus forms',
+    p:{flow:0.4,plaque:1,cap:0.15,core:1,thrombus:0.55,perfusion:0.5,injury:0.18,salvage:1,infarct:0.05,st:0.3,tw:1.7,qw:0,grow:0.8,stent:0},
+    col:{salvage:0x9a5a4a, infarct:0x8a4a4a}, occluded:false,
+    title:'Plaque rupture & thrombus formation',
+    anatomy:[
+      'Rupture (or erosion) of the <b>fibrous cap</b> exposes collagen and tissue factor to flowing blood.',
+      'Platelets adhere (GP Ib-IX-V to vWF, GP VI to collagen), activate and aggregate through <b>GPIIb/IIIa–fibrinogen</b>; tissue factor generates thrombin → a fibrin-rich, platelet-rich thrombus.',
+      'Thrombus growth, not plaque size, decides the outcome: partial occlusion → unstable angina / NSTEMI; subtotal occlusion → transient ST elevation.'
+    ],
+    distinction:[
+      '<b>Acute thrombosis</b> is a sudden event layered on a chronic plaque — the cap breach converts a stable lesion into an unstable one.',
+      'Contrast with <b>chronic stenosis</b>: here the lumen is occluded by fresh thrombus, not by plaque bulk, and the myocardium is already ischemic.'
+    ],
+    mechanism:'Cap breach exposes thrombogenic material; platelet activation and thrombin generate a thrombus that can rapidly progress to total occlusion.',
+    leads:'Hyperacute T waves and evolving ST elevation (illustrative); may be transient if the thrombus is subtotal.',
+    ecg:'<b>II:</b> hyperacute T &nbsp;·&nbsp; <b>V4:</b> hyperacute T, early ST elevation'
+  },
+  occlusion:{
+    name:'Occlusion · STEMI', view:'heart', dur:9, tag:'Acute · transmural ischemia',
+    toast:'Proximal LAD occluded — anterior STEMI',
+    p:{flow:0.05,plaque:1,cap:0,core:1,thrombus:1,perfusion:0.12,injury:0.8,salvage:1,infarct:0.85,st:1,tw:1.2,qw:0.35,grow:1,stent:0},
+    col:{salvage:0x7a5560, infarct:0x5a3a4a}, occluded:true,
+    title:'Acute LAD occlusion — anterior STEMI',
+    anatomy:[
+      'Total thrombotic occlusion of the <b>proximal LAD</b> cuts perfusion to the anterior LV, the anterior septum and the apex.',
+      'Transmural ischemia turns the territory pale/cyanotic; <b>irreversible necrosis begins after ~20–40 minutes</b> and spreads as a wavefront from subendocardium outward.',
+      'The LAD territory is the largest at risk — proximal occlusion threatens the most myocardium and the highest mortality.'
+    ],
+    distinction:[
+      '<b>Ischemia</b> = inadequate supply (reversible if flow returns). <b>Injury</b> = ongoing cell damage (ST elevation). <b>Infarction</b> = established necrosis (Q waves, irreversible).',
+      'The modeled progression is ischemia → injury → infarction; the ECG and the myocardial color change together.'
+    ],
+    mechanism:'Total occlusion starves the territory. Ischemia becomes injury, then infarction — every minute of occlusion extends the necrotic wavefront. Time is muscle.',
+    leads:'ST elevation in anterior leads V1–V4 (max V2–V3) with reciprocal ST depression in II, III and aVF; Q waves develop over hours, T waves invert later.',
+    ecg:'<b>II:</b> reciprocal ST depression &nbsp;·&nbsp; <b>V4:</b> marked ST elevation, Q wave forming'
+  },
+  reperfusion:{
+    name:'Reperfusion · PCI', view:'artery', dur:9, tag:'Restored flow · salvage vs scar',
+    toast:'PCI restores flow — salvageable muscle recovers, infarcted muscle does not',
+    p:{flow:0.9,plaque:1,cap:0,core:0.7,thrombus:0.12,perfusion:0.72,injury:0.55,salvage:1,infarct:1,st:0.12,tw:-0.9,qw:1,grow:1,stent:1},
+    col:{salvage:0xc22834, infarct:0x4a3240}, occluded:false,
+    title:'Reperfusion after PCI — salvage vs. scar',
+    anatomy:[
+      'Primary PCI (balloon + stent) reopens the occluded LAD and restores epicardial flow.',
+      '<b>Salvage = myocardium at risk − infarct size.</b> Timely reperfusion (ideally <120 min) limits necrosis and improves survival; the window narrows with delay.',
+      'Restored flow does not revive dead myocardium: cells already necrosed are replaced by scar, while the salvaged zone recovers function. Reperfusion itself can injure (arrhythmia, no-reflow, stunning).'
+    ],
+    distinction:[
+      '<b>Salvageable myocardium</b> (modeled anterior mid-wall) is ischemic but viable: with flow restored it recovers and stays pink-red.',
+      '<b>Established infarction</b> (modeled apical zone) is irreversible: it stays dark and becomes scar, even though flow is restored — flow ≠ tissue viability.'
+    ],
+    mechanism:'Reperfusion rescues the ischemic penumbra, not the infarcted core. Early flow limits infarct size; late flow still helps but cannot reverse necrosis.',
+    leads:'ST resolution (reperfusion), persistent Q waves and T-wave inversion — the signature of completed infarction.',
+    ecg:'<b>II:</b> ST normalized, T inverted &nbsp;·&nbsp; <b>V4:</b> ST resolved, Q wave persists, T inverted'
+  }
+};
+
+/* ============================================================
+   LABELS — clickable anatomical anchors
+   ============================================================ */
+const LABELS = [
+  {scene:'heart', text:'Left ventricle', pos:()=>V3(-0.62,-0.95,0.42), show:()=>true,
+   desc:'The dominant pumping chamber. Its anterior wall is the territory supplied by the LAD and the first to suffer in a proximal LAD occlusion.'},
+  {scene:'heart', text:'Right ventricle', pos:()=>V3(0.98,-0.22,0.80), show:()=>true,
+   desc:'Crescent-shaped chamber wrapping the right-anterior aspect of the LV; supplied mainly by the RCA.'},
+  {scene:'heart', text:'LAD (left anterior descending)', pos:()=>V3(-0.30,0.32,1.06), show:()=>true,
+   desc:'Runs in the anterior interventricular groove. The modeled culprit vessel: a proximal lesion threatens the anterior LV, septum and apex.'},
+  {scene:'heart', text:'LCx (circumflex)', pos:()=>V3(-1.22,0.82,-0.12), show:()=>true,
+   desc:'Runs in the left atrioventricular groove, supplying the lateral LV wall.'},
+  {scene:'heart', text:'RCA', pos:()=>V3(1.34,0.55,-0.36), show:()=>true,
+   desc:'Right coronary artery in the right AV groove; supplies the RV and, in most hearts, the inferior LV.'},
+  {scene:'heart', text:'Aorta', pos:()=>V3(0.36,2.56,0.0), show:()=>true,
+   desc:'The coronary arteries arise from the aortic sinuses just above the aortic valve.'},
+  {scene:'heart', text:'LAD territory (anterior LV)', pos:()=>V3(-0.78,-0.30,0.86), show:()=>true,
+   desc:'Myocardium at risk. Color tracks perfusion: crimson = perfused, dusky = ischemic, dark = infarcted, bright red = reperfused/salvaged.'},
+  {scene:'heart', text:'Culprit plaque', pos:()=>V3(-0.40,0.85,0.90), show:p=>p.grow>0.3,
+   desc:'Surface marker of the culprit lesion in the proximal LAD. In the cutaway view the same lesion is shown in cross-section.'},
+  {scene:'artery', text:'Artery wall', pos:()=>V3(48.6,2.9,-1.55), show:()=>true,
+   desc:'Translucent media with visible wall thickness at the cut faces. Atherosclerosis thickens and stiffens this wall.'},
+  {scene:'artery', text:'Lumen', pos:()=>V3(45,1.35,1.55), show:()=>true,
+   desc:'The blood-conducting channel. Its remaining cross-section determines how much flow the artery can deliver.'},
+  {scene:'artery', text:'Atheroma (plaque)', pos:()=>V3(46.6,-1.3,-1.05), show:p=>p.plaque>0.3,
+   desc:'Atherosclerotic plaque bulging into the lumen: lipid-rich core with a fibrous cap. Note how it narrows the channel.'},
+  {scene:'artery', text:'Fibrous cap', pos:()=>V3(45.9,0.95,-0.55), show:p=>p.cap>0.4,
+   desc:'The collagen-rich cap separating the thrombogenic core from blood. When it ruptures, the core is exposed and thrombosis begins.'},
+  {scene:'artery', text:'Lipid-rich core', pos:()=>V3(44.1,-0.25,-1.35), show:p=>p.core>0.5,
+   desc:'Necrotic, cholesterol-rich core. Highly thrombogenic once exposed to flowing blood.'},
+  {scene:'artery', text:'Thrombus (platelet-rich)', pos:()=>V3(43.3,0.95,0.35), show:p=>p.thrombus>0.15,
+   desc:'Fresh thrombus: platelet aggregates + fibrin. It grows to occlude the lumen and stops distal flow.'},
+  {scene:'artery', text:'Red blood cells', pos:()=>V3(47.4,0.55,1.3), show:()=>true,
+   desc:'Biconcave erythrocytes streaming through the remaining lumen. Watch them accelerate through the stenosis and stall at the occlusion.'},
+  {scene:'artery', text:'Stent (PCI)', pos:()=>V3(45,-1.7,0.75), show:p=>p.stent>0.3,
+   desc:'Metallic stent deployed at reperfusion, scaffolding the lumen open and restoring distal flow.'}
+];
+
+/* ============================================================
+   STATE MACHINE + CAMERA TRANSITIONS
+   ============================================================ */
+let activeScene = sceneHeart, activeView = 'heart';
+let targetState = 'healthy';
+let stateTime = 0, playing = true;
+let prm = Object.assign({}, STATES.healthy.p);
+let colS = new THREE.Color(STATES.healthy.col.salvage);
+let colI = new THREE.Color(STATES.healthy.col.infarct);
+let trans = {active:false, t:0, dur:1.7, from:'healthy', to:'healthy',
+             pFrom:null, cSFrom:null, cIFrom:null};
+let flewBack = false;
+let camTween = {active:false, t:0, dur:1.7, switched:false, view:'heart', fade:true,
+                fromPos:camera.position.clone(), toPos:null,
+                fromTgt:controls.target.clone(), toTgt:null};
+
+const fadeEl = document.createElement('div');
+fadeEl.id = 'fade';
+fadeEl.style.cssText = 'position:fixed;inset:0;background:#060b16;opacity:0;pointer-events:none;z-index:15';
+document.getElementById('app').appendChild(fadeEl);
+/* narration track: narration.mp3 + narration.json sit beside the page; in narrate
+   mode the audio is the master clock and drives the state machine */
+const NARR = {on:false, el:null, segs:null, dur:0, btn:null};
+function stopNarration(){
+  if(!NARR.on) return;
+  NARR.on = false;
+  if(NARR.el) NARR.el.pause();
+  if(NARR.btn) NARR.btn.textContent = '🔊 Narrate';
+}
+
+function setState(name, manual){
+  if(!STATES[name]) return;
+  if(manual && NARR.on) stopNarration();
+  if(name === targetState && !trans.active) return;
+  trans.active = true; trans.t = 0; trans.dur = 1.7;
+  trans.from = targetState; trans.to = name;
+  trans.pFrom = Object.assign({}, prm);
+  trans.cSFrom = colS.clone(); trans.cIFrom = colI.clone();
+  targetState = name; stateTime = 0; flewBack = false;
+  const S = STATES[name];
+  const pendingView = camTween.active ? camTween.view : activeView;
+  if(S.view !== pendingView) switchView(S.view, 1.7);
+  updateClinical(name);
+  updateTimeline(name);
+  if(S.toast) showToast(S.toast);
+}
+
+function switchView(view, dur){
+  const V = VIEWS[view];
+  camTween.active = true; camTween.t = 0; camTween.dur = dur||1.7;
+  camTween.switched = false; camTween.view = view;
+  camTween.fade = true;
+  camTween.fromPos = camera.position.clone(); camTween.toPos = V.pos.clone();
+  camTween.fromTgt = controls.target.clone(); camTween.toTgt = V.tgt.clone();
+  controls.enabled = false;
+}
+
+function updateCamTween(dt){
+  if(!camTween.active) return;
+  camTween.t += dt;
+  const k = clamp(camTween.t/camTween.dur, 0, 1);
+  const e = easeIO(k);
+  camera.position.lerpVectors(camTween.fromPos, camTween.toPos, e);
+  controls.target.lerpVectors(camTween.fromTgt, camTween.toTgt, e);
+  if(camTween.fade){
+    if(!camTween.switched){
+      fadeEl.style.opacity = String(clamp((k-0.18)/0.16, 0, 1));
+      if(k >= 0.34){
+        camTween.switched = true;
+        activeView = camTween.view;
+        activeScene = activeView === 'artery' ? sceneArtery : sceneHeart;
+        document.getElementById('hudView').textContent = VIEWS[activeView].label;
+      }
+    } else {
+      fadeEl.style.opacity = String(1 - clamp((k-0.42)/0.30, 0, 1));
+    }
+  }
+  if(k >= 1){
+    camTween.active = false;
+    fadeEl.style.opacity = '0';
+    const V = VIEWS[activeView];
+    controls.minDistance = V.min; controls.maxDistance = V.max;
+    controls.enabled = true;
+  }
+}
+
+function updateParams(dt){
+  if(trans.active){
+    trans.t += dt;
+    const k = easeIO(clamp(trans.t/trans.dur, 0, 1));
+    const to = STATES[trans.to].p;
+    for(const key in to) prm[key] = lerp(trans.pFrom[key], to[key], k);
+    colS.lerpColors(trans.cSFrom, new THREE.Color(STATES[trans.to].col.salvage), k);
+    colI.lerpColors(trans.cIFrom, new THREE.Color(STATES[trans.to].col.infarct), k);
+    if(trans.t >= trans.dur){ trans.active = false; trans.from = trans.to; }
+  }
+  stateTime += dt;
+  /* narrative: after PCI, return to the whole heart to show salvage vs. scar */
+  if(targetState === 'reperfusion' && !flewBack && stateTime > 4.5 && activeView === 'artery'){
+    flewBack = true;
+    switchView('heart', 1.7);
+  }
+  if(playing && !trans.active){
+    const S = STATES[targetState];
+    if(stateTime >= S.dur){
+      const next = STATE_ORDER[(STATE_ORDER.indexOf(targetState)+1) % STATE_ORDER.length];
+      setState(next, false);
+    }
+  }
+}
+
+function applyParams(){
+  /* myocardium: color + perfusion glow, salvage vs infarct */
+  HEART.salvageMat.color.copy(colS);
+  HEART.infarctMat.color.copy(colI);
+  const perf = prm.perfusion;
+  const salvPerf = perf;
+  const infarctPerf = perf * (1 - 0.85*prm.infarct);
+  HEART.salvageMat.emissive.copy(colS).multiplyScalar(0.20 + 0.55*salvPerf);
+  HEART.infarctMat.emissive.copy(colI).multiplyScalar(0.08 + 0.45*infarctPerf);
+  HEART.salvageMat.opacity = 0.90 + 0.08*salvPerf;
+  HEART.infarctMat.opacity = 0.90 + 0.08*infarctPerf;
+
+  /* culprit plaque marker on the epicardial surface */
+  const g = prm.grow;
+  HEART.plaqueBulge.visible = g > 0.05;
+  HEART.plaqueBulge.scale.set(0.30*g + 0.001, 0.20*g + 0.001, 0.16*g + 0.001);
+  HEART.plaqueBulge.material.color.setHex(0xc97a2a).lerp(new THREE.Color(0x7d1418), prm.thrombus);
+  HEART.plaqueBulge.material.emissiveIntensity = 0.3 + 0.5*prm.thrombus;
+
+  /* coronary flow particles */
+  const lesionU = HEART.lesionU, oc = prm.thrombus > 0.6;
+  updateFlowOnCurve(HEART.ladFlow, dtGlobal, u=>{
+    if(oc) return u < lesionU ? 0.22 : 0.02;
+    if(prm.plaque > 0.5) return u < lesionU-0.04 ? 0.85 : 0.35;
+    return 0.9;
+  });
+  updateFlowOnCurve(HEART.rcaFlow, dtGlobal, ()=> prm.thrombus>0.6 ? 0.55 : 0.85);
+  updateFlowOnCurve(HEART.lcxFlow, dtGlobal, ()=> prm.thrombus>0.6 ? 0.55 : 0.85);
+
+  /* artery cutaway */
+  updateArtery(dtGlobal, prm, prm.thrombus > 0.6, perfNow);
+
+  /* HUD meters (relative, illustrative) */
+  setMeter('mFlow', 'mFlowV', prm.flow);
+  setMeter('mPerf', 'mPerfV', perf);
+  setMeter('mInj',  'mInjV',  prm.injury);
+  document.getElementById('ecgState').textContent = STATES[targetState].name;
+}
+
+function setMeter(barId, valId, v){
+  const bar = document.getElementById(barId), val = document.getElementById(valId);
+  const pct = Math.round(clamp(v,0,1)*100);
+  bar.style.width = pct + '%';
+  val.textContent = pct + '%';
+  bar.className = v < 0.3 ? 'bad' : (v < 0.65 ? 'warn' : '');
+}
+/* ============================================================
+   ECG — illustrative two-lead trace (II + V4)
+   ============================================================ */
+const ecgCanvas = document.getElementById('ecg');
+const ectx = ecgCanvas.getContext('2d');
+let ecgW = 0, ecgH = 0;
+const ECG = {sr:220, win:4.6, beat:0.86, t:0, carry:0, leads:{'II':[], 'V4':[]}};
+
+function resizeECG(){
+  const r = ecgCanvas.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio, 2);
+  ecgCanvas.width  = Math.max(1, Math.round(r.width*dpr));
+  ecgCanvas.height = Math.max(1, Math.round(r.height*dpr));
+  ecgW = r.width; ecgH = r.height;
+  ectx.setTransform(dpr,0,0,dpr,0,0);
+}
+
+function ecgValue(lead, phase, p){
+  let v = 0;
+  v +=  0.13*gauss(phase, 0.140, 0.024);      // P wave
+  v += -0.05*gauss(phase, 0.252, 0.007);      // Q
+  v +=  1.00*gauss(phase, 0.272, 0.009);      // R wave
+  v += -0.24*gauss(phase, 0.300, 0.010);      // S
+  v += -p.qw*0.34*gauss(phase, 0.250, 0.012); // pathologic Q wave
+  const st = p.st * (lead === 'II' ? -0.42 : 1.0);   // reciprocal depression in II
+  if(phase > 0.325 && phase < 0.50) v += st*sstep(0.325,0.36,phase)*(1-sstep(0.47,0.50,phase));
+  v += p.tw*0.30*gauss(phase, 0.585, 0.048);  // T wave
+  return v;
+}
+
+function updateECG(dt){
+  ECG.t += dt;
+  ECG.carry += dt*ECG.sr;
+  const n = Math.floor(ECG.carry);
+  ECG.carry -= n;
+  for(let i=0;i<n;i++){
+    const tt = ECG.t - (n-1-i)/ECG.sr;
+    const phase = ((tt/ECG.beat) % 1 + 1) % 1;
+    for(const lead of ['II','V4']){
+      const arr = ECG.leads[lead];
+      arr.push(ecgValue(lead, phase, prm) + 0.005*Math.sin(tt*1.9));
+      if(arr.length > ECG.win*ECG.sr) arr.shift();
+    }
+  }
+}
+
+function drawECG(){
+  if(ecgW < 20 || ecgH < 20) return;
+  ectx.clearRect(0,0,ecgW,ecgH);
+  const rows = ['II','V4'];
+  const rowH = ecgH/2;
+  const pxPerSample = ecgW/(ECG.win*ECG.sr);
+  const colors = {'II':'#6fd8ff', 'V4':'#ff6a78'};
+  /* row separator */
+  ectx.strokeStyle = 'rgba(120,180,220,0.12)';
+  ectx.lineWidth = 1;
+  ectx.beginPath(); ectx.moveTo(0, rowH+0.5); ectx.lineTo(ecgW, rowH+0.5); ectx.stroke();
+  for(let r=0;r<2;r++){
+    const lead = rows[r];
+    const baseY = r*rowH + rowH*0.58;
+    const scale = rowH*0.30;
+    ectx.strokeStyle = 'rgba(120,180,220,0.09)';
+    ectx.beginPath();
+    const stepX = ecgW*0.2/ECG.win;
+    for(let x=stepX; x<ecgW; x+=stepX){ ectx.moveTo(x+0.5, r*rowH); ectx.lineTo(x+0.5, (r+1)*rowH); }
+    const stepY = scale*0.2;
+    for(let y=baseY-stepY; y<r*rowH+rowH; y+=stepY){ ectx.moveTo(0, y+0.5); ectx.lineTo(ecgW, y+0.5); }
+    for(let y=baseY+stepY; y<r*rowH+rowH; y+=stepY){ ectx.moveTo(0, y+0.5); ectx.lineTo(ecgW, y+0.5); }
+    ectx.stroke();
+    ectx.strokeStyle = 'rgba(120,180,220,0.22)';
+    ectx.beginPath(); ectx.moveTo(0, baseY+0.5); ectx.lineTo(ecgW, baseY+0.5); ectx.stroke();
+    const arr = ECG.leads[lead];
+    if(arr.length > 1){
+      ectx.strokeStyle = colors[lead];
+      ectx.lineWidth = 1.6;
+      ectx.lineJoin = 'round';
+      ectx.shadowColor = colors[lead];
+      ectx.shadowBlur = 6;
+      ectx.beginPath();
+      const n = arr.length;
+      for(let i=0;i<n;i++){
+        const x = ecgW - (n-1-i)*pxPerSample;
+        const y = baseY - arr[i]*scale;
+        if(i===0) ectx.moveTo(x,y); else ectx.lineTo(x,y);
+      }
+      ectx.stroke();
+      ectx.shadowBlur = 0;
+      ectx.fillStyle = colors[lead];
+      ectx.beginPath(); ectx.arc(ecgW-1.5, baseY - arr[n-1]*scale, 2.2, 0, Math.PI*2); ectx.fill();
+    }
+    ectx.fillStyle = 'rgba(159,208,255,0.8)';
+    ectx.font = '10px ui-sans-serif, system-ui, sans-serif';
+    ectx.fillText(lead, 6, r*rowH + 13);
+  }
+}
+
+/* ============================================================
+   UI — timeline, transport, modals, labels, toast
+   ============================================================ */
+const statesEl = document.getElementById('states');
+const stButtons = {};
+STATE_ORDER.forEach((key, i)=>{
+  const b = document.createElement('button');
+  b.className = 'st';
+  b.innerHTML = '<span class="n">' + String(i+1).padStart(2,'0') + ' · ' +
+    (STATES[key].view === 'heart' ? 'HEART' : 'ARTERY') + '</span>' + STATES[key].name +
+    '<div class="fill"></div>';
+  b.addEventListener('click', ()=> setState(key, true));
+  statesEl.appendChild(b);
+  stButtons[key] = b;
+});
+function updateTimeline(key){
+  for(const k in stButtons) stButtons[k].classList.toggle('on', k === key);
+}
+function updateTimelineProgress(){
+  const b = stButtons[targetState];
+  if(!b) return;
+  const S = STATES[targetState];
+  b.querySelector('.fill').style.width =
+    (playing && !trans.active ? clamp(stateTime/S.dur,0,1)*100 : 0) + '%';
+}
+
+const btnPlay = document.getElementById('btnPlay');
+btnPlay.addEventListener('click', ()=>{
+  playing = !playing;
+  btnPlay.textContent = playing ? 'Pause' : 'Play';
+});
+document.getElementById('btnReset').addEventListener('click', ()=>{
+  playing = false;
+  btnPlay.textContent = 'Play';
+  setState('healthy', true);
+});
+
+/* narration: narration.mp3 + narration.json beside the page; the audio clock
+   drives the state machine while narrating */
+NARR.btn = document.getElementById('btnNarrate');
+async function loadNarration(){
+  if(NARR.segs) return true;
+  try{
+    const r = await fetch('narration.json');
+    if(!r.ok) return false;
+    const j = await r.json();
+    if(!j.segments || !j.segments.length) return false;
+    NARR.segs = j.segments; NARR.dur = j.duration || 0;
+    return true;
+  }catch(e){ return false; }
+}
+NARR.btn.addEventListener('click', async ()=>{
+  if(NARR.on){ stopNarration(); playing = true; btnPlay.textContent = 'Pause'; return; }
+  if(!await loadNarration()){ showToast('Narration track not found (narration.mp3)'); return; }
+  if(!NARR.el){
+    NARR.el = new Audio('narration.mp3');
+    NARR.el.addEventListener('timeupdate', ()=>{
+      const t = NARR.el.currentTime;
+      for(const s of NARR.segs){
+        if(t >= s.start && t < s.end){ if(targetState !== s.state) setState(s.state, false); break; }
+      }
+    });
+    NARR.el.addEventListener('ended', ()=>{ stopNarration(); playing = true; btnPlay.textContent = 'Pause'; });
+  }
+  NARR.on = true;
+  playing = false; btnPlay.textContent = 'Play';
+  NARR.el.currentTime = 0;
+  try{ await NARR.el.play(); }catch(e){ stopNarration(); showToast('Narration playback blocked by the browser'); return; }
+  NARR.btn.textContent = '■ Stop narration';
+  setState(NARR.segs[0].state, false);
+});
+
+/* tool buttons (model limits / references) */
+const tools = document.createElement('div');
+tools.style.cssText = 'margin-top:11px;display:flex;gap:8px;pointer-events:auto;flex-wrap:wrap';
+function mkTool(label, id){
+  const b = document.createElement('button');
+  b.className = 'tbtn';
+  b.textContent = label;
+  b.style.cssText = 'font-size:11px;padding:5px 11px';
+  b.addEventListener('click', ()=>{
+    const m = document.getElementById(id);
+    const wasOpen = m.classList.contains('open');
+    closeModals();
+    if(!wasOpen) m.classList.add('open');
+  });
+  tools.appendChild(b);
+}
+mkTool('Model limits & assumptions', 'limits');
+mkTool('References', 'refs');
+document.getElementById('title').appendChild(tools);
+function closeModals(){ document.querySelectorAll('.modal').forEach(m=>m.classList.remove('open')); }
+document.querySelectorAll('.modal .close').forEach(b=>{
+  b.addEventListener('click', ()=> b.closest('.modal').classList.remove('open'));
+});
+document.querySelectorAll('.modal').forEach(m=>{
+  m.addEventListener('click', e=>{ if(e.target === m) m.classList.remove('open'); });
+});
+window.addEventListener('keydown', e=>{ if(e.key === 'Escape') closeModals(); });
+
+/* toast */
+let toastTimer = null;
+function showToast(msg){
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(()=> t.classList.remove('show'), 3400);
+}
+
+/* clinical panel */
+function updateClinical(key){
+  const S = STATES[key];
+  document.getElementById('clinTag').textContent = S.tag;
+  document.getElementById('clinTitle').textContent = S.title;
+  let html = '<h3>Anatomy &amp; pathophysiology</h3><ul>' +
+    S.anatomy.map(a=>'<li>'+a+'</li>').join('') + '</ul>';
+  html += '<h3>Key distinctions</h3><ul>' +
+    S.distinction.map(d=>'<li>'+d+'</li>').join('') + '</ul>';
+  html += '<div class="mech"><b>Mechanism:</b> ' + S.mechanism + '</div>';
+  html += '<div class="leads"><b>ECG (illustrative):</b> ' + S.leads + '</div>';
+  document.getElementById('clinBody').innerHTML = html;
+  document.getElementById('ecgLeads').innerHTML = S.ecg;
+}
+
+/* anatomical labels */
+const labelsEl = document.getElementById('labels');
+const labelEls = LABELS.map(L=>{
+  const el = document.createElement('div');
+  el.className = 'lbl';
+  el.textContent = L.text;
+  el.style.opacity = '0';
+  el.addEventListener('click', ()=> focusLabel(L));
+  labelsEl.appendChild(el);
+  return el;
+});
+const _lv = new THREE.Vector3();
+function updateLabels(){
+  const w = window.innerWidth, h = window.innerHeight;
+  const frozen = camTween.active;
+  for(let i=0;i<LABELS.length;i++){
+    const L = LABELS[i], el = labelEls[i];
+    if(frozen || L.scene !== activeView || !L.show(prm)){
+      el.style.opacity = '0'; el.style.pointerEvents = 'none'; continue;
+    }
+    _lv.copy(L.pos()).project(camera);
+    if(_lv.z > 1 || _lv.z < -1){ el.style.opacity = '0'; el.style.pointerEvents = 'none'; continue; }
+    const x = (_lv.x*0.5+0.5)*w, y = (-_lv.y*0.5+0.5)*h;
+    if(x < -90 || x > w+90 || y < -50 || y > h+50){
+      el.style.opacity = '0'; el.style.pointerEvents = 'none'; continue;
+    }
+    el.style.opacity = '1';
+    el.style.pointerEvents = 'auto';
+    el.style.transform = 'translate(-50%,-130%) translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px)';
+  }
+}
+
+let labelInfoTimer = null;
+function showLabelInfo(L){
+  document.getElementById('liTitle').textContent = L.text;
+  document.getElementById('liBody').textContent = L.desc;
+  const el = document.getElementById('labelInfo');
+  el.classList.add('open');
+  clearTimeout(labelInfoTimer);
+  labelInfoTimer = setTimeout(()=> el.classList.remove('open'), 7000);
+}
+function focusLabel(L){
+  const p = L.pos();
+  const dir = camera.position.clone().sub(controls.target).normalize();
+  const dist = activeView === 'artery' ? 8.0 : 6.2;
+  flyCamera(p.clone().add(dir.multiplyScalar(dist)), p, 1.2);
+  showLabelInfo(L);
+}
+function flyCamera(pos, tgt, dur){
+  camTween.active = true; camTween.t = 0; camTween.dur = dur||1.2;
+  camTween.switched = true; camTween.view = activeView; camTween.fade = false;
+  camTween.fromPos = camera.position.clone(); camTween.toPos = pos.clone();
+  camTween.fromTgt = controls.target.clone(); camTween.toTgt = tgt.clone();
+  controls.enabled = false;
+}
+
+/* ============================================================
+   ANIMATION — heartbeat, camera tween, params, main loop
+   ============================================================ */
+function cardiacPulse(phase){
+  const systole = 0.30;
+  if(phase < systole){ const p = phase/systole; return Math.sin(Math.PI*p)**2; }
+  return 0;
+}
+function updateHeart(dt, t){
+  const period = 0.86;
+  const phase = (t % period)/period;
+  const sys = cardiacPulse(phase);
+  const kick = 0.4*Math.exp(-Math.pow((phase-0.88)/0.035, 2));
+  const s = 1 - 0.036*sys - 0.007*kick;
+  HEART.group.scale.setScalar(s);
+  HEART.group.rotation.y = 0.05*Math.sin(t*0.5) + 0.045*sys;
+  HEART.group.rotation.z = 0.03*Math.sin(t*0.5 + 1.0);
+}
+
+let dtGlobal = 0, perfNow = 0, frameCount = 0;
+let last = performance.now();
+function tick(now){
+  requestAnimationFrame(tick);
+  const dt = clamp((now-last)/1000, 0, 0.05);
+  last = now;
+  dtGlobal = dt; perfNow = now/1000;
+  frameCount++;
+  updateCamTween(dt);
+  updateParams(dt);
+  updateHeart(dt, now/1000);
+  applyParams();
+  updateLabels();
+  updateECG(dt);
+  drawECG();
+  updateTimelineProgress();
+  controls.update();
+  renderer.render(activeScene, camera);
+}
+
+window.addEventListener('resize', ()=>{
+  camera.aspect = window.innerWidth/window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  resizeECG();
+});
+/* Verification handle (devtools-only, invisible in the exhibit): exposes live state
+   for automated checks — __dbg.prm, .geo(), .labels, fastForward(seconds), zoomTo(). */
+window.__dbg = {
+  get activeView(){return activeView},
+  get target(){return targetState},
+  get camActive(){return camTween.active},
+  get camK(){return camTween.active ? camTween.t/camTween.dur : 1},
+  get labels(){return LABELS.map((L,i)=>({t:L.text, scene:L.scene, vis:labelEls[i].style.opacity, on:L.show(prm)}))},
+  get prm(){return Object.assign({}, prm)},
+  get trans(){return {active:trans.active, t:trans.t, to:trans.to}},
+  get stateTime(){return stateTime},
+  get lastDt(){return dtGlobal},
+  get playing(){return playing},
+  get frames(){return frameCount},
+  geo(){
+    const A = ARTERY, f = v => +v.toFixed(3);
+    return {
+      plaqueScale: A.plaque.scale.toArray().map(f),
+      capA: {pos: A.capA.position.toArray().map(f), rot: f(A.capA.rotation.x)},
+      capB: {pos: A.capB.position.toArray().map(f), rot: f(A.capB.rotation.x)},
+      coreOpacity: f(A.core.material.opacity),
+      thrombusScale: A.thrombus.scale.toArray().map(f),
+      thrombusPos: A.thrombus.position.toArray().map(f),
+      headScale: A.thrombusHead.scale.toArray().map(f),
+      stentScale: f(A.stent.scale.x),
+      glowOpacity: f(A.glow.material.opacity)
+    };
+  },
+  zoomTo(px,py,pz, tx,ty,tz, dur){
+    flyCamera(new THREE.Vector3(px,py,pz), new THREE.Vector3(tx,ty,tz), dur||1.0);
+  },
+  fastForward(seconds){
+    const steps = Math.max(1, Math.ceil(seconds/0.05));
+    for(let i=0;i<steps;i++){
+      const dt = 0.05;
+      dtGlobal = dt; perfNow += dt; frameCount++;
+      updateCamTween(dt);
+      updateParams(dt);
+      updateHeart(dt, perfNow);
+      applyParams();
+      updateLabels();
+      updateECG(dt);
+      drawECG();
+    }
+  },
+  get narr(){return {on:NARR.on, cur:NARR.el?+NARR.el.currentTime.toFixed(2):null,
+    dur:NARR.dur, target:targetState, segs:NARR.segs}},
+  get narrEl(){return NARR.el},
+  seekNarration(t){ if(NARR.el) NARR.el.currentTime = t; }
+};
+
+/* ---------- boot ---------- */
+resizeECG();
+updateClinical('healthy');
+updateTimeline('healthy');
+window.__lingsanteBooted = true;
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
