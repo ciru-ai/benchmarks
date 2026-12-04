@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>QWEN // AGENT CORE — MoE Visualizer</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #05070c; }
+  body { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; }
+  canvas { display: block; }
+
+  #hud {
+    position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+    pointer-events: none; z-index: 10; color: #cfe6ff;
+  }
+  .panel-title {
+    position: absolute; top: 22px; left: 26px;
+  }
+  .panel-title h1 {
+    font-size: 20px; font-weight: 600; letter-spacing: 3px;
+    color: #e8f4ff; text-shadow: 0 0 12px rgba(90, 180, 255, 0.55);
+  }
+  .panel-title h1 span { color: #8f7ff5; text-shadow: 0 0 12px rgba(143, 127, 245, 0.6); }
+  .panel-title p {
+    margin-top: 4px; font-size: 11px; letter-spacing: 2px;
+    color: rgba(160, 200, 240, 0.65); text-transform: uppercase;
+  }
+  .panel-title .bar {
+    margin-top: 8px; width: 220px; height: 2px;
+    background: linear-gradient(90deg, #22d3ee, #8f7ff5, transparent);
+  }
+
+  #status-line {
+    position: absolute; bottom: 24px; left: 26px;
+    font-size: 12px; letter-spacing: 1.5px; color: rgba(150, 220, 250, 0.85);
+    font-family: "Consolas", "Courier New", monospace;
+  }
+  #status-line .dot {
+    display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+    background: #22d3ee; margin-right: 8px; vertical-align: middle;
+    box-shadow: 0 0 8px #22d3ee; animation: blink 1.6s infinite;
+  }
+  @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+
+  #controls {
+    position: absolute; top: 22px; right: 26px;
+    display: flex; gap: 10px; pointer-events: auto;
+  }
+  #controls button {
+    background: rgba(20, 32, 52, 0.55); color: #cfe6ff;
+    border: 1px solid rgba(90, 160, 230, 0.35); border-radius: 6px;
+    padding: 8px 16px; font-size: 12px; letter-spacing: 1.5px;
+    cursor: pointer; backdrop-filter: blur(6px); transition: all 0.2s;
+    font-family: inherit;
+  }
+  #controls button:hover {
+    background: rgba(50, 90, 140, 0.6); border-color: rgba(120, 200, 255, 0.7);
+    box-shadow: 0 0 14px rgba(70, 160, 240, 0.35);
+  }
+
+  #hint {
+    position: absolute; bottom: 24px; right: 26px;
+    font-size: 11px; letter-spacing: 1px; color: rgba(140, 170, 210, 0.5);
+  }
+
+  #loading {
+    position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+    background: #05070c; z-index: 100; display: flex;
+    flex-direction: column; align-items: center; justify-content: center;
+    color: #9fd8ff; letter-spacing: 4px; font-size: 13px;
+    transition: opacity 0.6s;
+  }
+  #loading .ring {
+    width: 54px; height: 54px; border-radius: 50%; margin-bottom: 22px;
+    border: 2px solid rgba(80, 160, 230, 0.15);
+    border-top-color: #22d3ee; border-right-color: #8f7ff5;
+    animation: spin 1.1s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+
+<div id="loading">
+  <div class="ring"></div>
+  <div>INITIALIZING AGENT CORE</div>
+</div>
+
+<div id="hud">
+  <div class="panel-title">
+    <h1>QWEN <span>//</span> AGENT CORE</h1>
+    <p>Mixture-of-Experts Visualizer</p>
+    <div class="bar"></div>
+  </div>
+  <div id="controls">
+    <button id="btn-pause">&#10074;&#10074; PAUSE</button>
+    <button id="btn-reset">&#10226; RESET CAM</button>
+  </div>
+  <div id="status-line"><span class="dot"></span><span id="status-text">BOOT SEQUENCE COMPLETE</span></div>
+  <div id="hint">DRAG TO ORBIT &nbsp;&middot;&nbsp; SCROLL TO ZOOM</div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+/* ============================================================
+   RENDERER / SCENE / CAMERA
+   ============================================================ */
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x05070c);
+scene.fog = new THREE.FogExp2(0x05070c, 0.032);
+
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 120);
+const CAM_HOME = new THREE.Vector3(4.4, 3.1, 6.6);
+camera.position.copy(CAM_HOME);
+
+/* ============================================================
+   LIGHTS
+   ============================================================ */
+scene.add(new THREE.HemisphereLight(0x3a4a6a, 0x0a0c12, 0.55));
+
+const keyLight = new THREE.SpotLight(0xdfe8ff, 320, 40, 0.55, 0.55, 1.6);
+keyLight.position.set(6, 9, 5);
+keyLight.castShadow = true;
+keyLight.shadow.mapSize.set(1024, 1024);
+keyLight.shadow.bias = -0.0004;
+scene.add(keyLight);
+
+const rimViolet = new THREE.PointLight(0x8f7ff5, 140, 30, 1.8);
+rimViolet.position.set(-5, 3.4, -4.5);
+scene.add(rimViolet);
+
+const fillCyan = new THREE.PointLight(0x22d3ee, 70, 25, 1.8);
+fillCyan.position.set(-3.2, 1.6, 4.2);
+scene.add(fillCyan);
+
+const coreLight = new THREE.PointLight(0x22d3ee, 26, 6, 2);
+coreLight.position.set(0, 2.05, 0.35);
+scene.add(coreLight);
+
+/* ============================================================
+   ENVIRONMENT — ground, grid, ring, particles
+   ============================================================ */
+const ground = new THREE.Mesh(
+  new THREE.CircleGeometry(14, 64),
+  new THREE.MeshStandardMaterial({ color: 0x0b0e15, metalness: 0.85, roughness: 0.32 })
+);
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+const grid = new THREE.GridHelper(28, 42, 0x1d3550, 0x111c2c);
+grid.position.y = 0.002;
+grid.material.transparent = true;
+grid.material.opacity = 0.5;
+scene.add(grid);
+
+const haloRing = new THREE.Mesh(
+  new THREE.RingGeometry(1.15, 1.22, 72),
+  new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.35, side: THREE.DoubleSide })
+);
+haloRing.rotation.x = -Math.PI / 2;
+haloRing.position.y = 0.01;
+scene.add(haloRing);
+
+const P_COUNT = 700;
+const pGeo = new THREE.BufferGeometry();
+const pPos = new Float32Array(P_COUNT * 3);
+const pCol = new Float32Array(P_COUNT * 3);
+const pSpd = new Float32Array(P_COUNT);
+const cCyan = new THREE.Color(0x22d3ee);
+const cViolet = new THREE.Color(0x8f7ff5);
+for (let i = 0; i < P_COUNT; i++) {
+  const r = 1.6 + Math.random() * 7.5;
+  const a = Math.random() * Math.PI * 2;
+  pPos[i * 3] = Math.cos(a) * r;
+  pPos[i * 3 + 1] = Math.random() * 5.5;
+  pPos[i * 3 + 2] = Math.sin(a) * r;
+  const c = Math.random() < 0.5 ? cCyan : cViolet;
+  pCol[i * 3] = c.r; pCol[i * 3 + 1] = c.g; pCol[i * 3 + 2] = c.b;
+  pSpd[i] = 0.15 + Math.random() * 0.55;
+}
+pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
+const particles = new THREE.Points(pGeo, new THREE.PointsMaterial({
+  size: 0.04, vertexColors: true, transparent: true, opacity: 0.85,
+  blending: THREE.AdditiveBlending, depthWrite: false
+}));
+scene.add(particles);
+
+/* ============================================================
+   MATERIALS
+   ============================================================ */
+const MAT = {
+  armor:  new THREE.MeshStandardMaterial({ color: 0x2b303c, metalness: 0.85, roughness: 0.42 }),
+  dark:   new THREE.MeshStandardMaterial({ color: 0x14171f, metalness: 0.9,  roughness: 0.5  }),
+  white:  new THREE.MeshStandardMaterial({ color: 0xd9dee8, metalness: 0.55, roughness: 0.35 }),
+  glowCyan: new THREE.MeshStandardMaterial({ color: 0x0a2530, emissive: 0x22d3ee, emissiveIntensity: 2.4, metalness: 0.2, roughness: 0.4 }),
+  glowViolet: new THREE.MeshStandardMaterial({ color: 0x191030, emissive: 0x8f7ff5, emissiveIntensity: 2.0, metalness: 0.2, roughness: 0.4 }),
+};
+
+function M(geo, mat, x, y, z) {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  m.castShadow = true;
+  return m;
+}
+
+/* ============================================================
+   ROBOT
+   ============================================================ */
+const robot = new THREE.Group();
+scene.add(robot);
+
+/* --- torso --- */
+robot.add(M(new THREE.BoxGeometry(0.44, 0.24, 0.28), MAT.armor, 0, 1.44, 0));            // pelvis
+robot.add(M(new THREE.BoxGeometry(0.3, 0.06, 0.2), MAT.glowViolet, 0, 1.57, 0));          // pelvis trim
+robot.add(M(new THREE.BoxGeometry(0.34, 0.28, 0.22), MAT.dark, 0, 1.72, 0));              // abdomen
+robot.add(M(new THREE.BoxGeometry(0.26, 0.03, 0.16), MAT.glowCyan, 0, 1.72, 0.115));      // abdomen strip
+robot.add(M(new THREE.BoxGeometry(0.54, 0.44, 0.3), MAT.armor, 0, 2.06, 0));              // chest
+robot.add(M(new THREE.BoxGeometry(0.4, 0.3, 0.08), MAT.white, 0, 2.08, 0.16));            // chest plate
+robot.add(M(new THREE.BoxGeometry(0.1, 0.16, 0.03), MAT.glowCyan, -0.13, 1.95, 0.185));   // vent L
+robot.add(M(new THREE.BoxGeometry(0.1, 0.16, 0.03), MAT.glowCyan, 0.13, 1.95, 0.185));    // vent R
+robot.add(M(new THREE.BoxGeometry(0.46, 0.38, 0.12), MAT.dark, 0, 2.06, -0.2));           // backpack
+
+/* --- chest core: sphere + rotating rings --- */
+const core = M(new THREE.SphereGeometry(0.085, 24, 24), MAT.glowCyan, 0, 2.08, 0.2);
+robot.add(core);
+const ringMatA = MAT.glowCyan.clone();
+const ringMatB = MAT.glowViolet.clone();
+const ring1 = M(new THREE.TorusGeometry(0.135, 0.011, 10, 40), ringMatA, 0, 2.08, 0.2);
+const ring2 = M(new THREE.TorusGeometry(0.165, 0.009, 10, 40), ringMatB, 0, 2.08, 0.2);
+const ring3 = M(new THREE.TorusGeometry(0.195, 0.008, 10, 40), ringMatA, 0, 2.08, 0.2);
+robot.add(ring1, ring2, ring3);
+
+/* --- neck & head --- */
+robot.add(M(new THREE.CylinderGeometry(0.07, 0.09, 0.12, 16), MAT.dark, 0, 2.34, 0));
+const headGroup = new THREE.Group();
+headGroup.position.set(0, 2.5, 0);
+robot.add(headGroup);
+headGroup.add(M(new THREE.CapsuleGeometry(0.155, 0.12, 8, 20), MAT.armor, 0, 0, 0));
+headGroup.add(M(new THREE.BoxGeometry(0.24, 0.055, 0.06), MAT.glowCyan, 0, 0.02, 0.135));   // visor
+headGroup.add(M(new THREE.BoxGeometry(0.2, 0.05, 0.05), MAT.white, 0, -0.09, 0.12));         // chin plate
+headGroup.add(M(new THREE.CylinderGeometry(0.012, 0.012, 0.16, 8), MAT.dark, 0.1, 0.2, 0));  // antenna
+const antennaTip = M(new THREE.SphereGeometry(0.024, 12, 12), MAT.glowViolet, 0.1, 0.29, 0);
+headGroup.add(antennaTip);
+
+/* --- shoulders --- */
+robot.add(M(new THREE.SphereGeometry(0.105, 20, 20), MAT.dark, -0.36, 2.22, 0));
+robot.add(M(new THREE.SphereGeometry(0.105, 20, 20), MAT.dark, 0.36, 2.22, 0));
+const pauldronL = M(new THREE.SphereGeometry(0.14, 20, 20), MAT.white, -0.44, 2.3, 0);
+pauldronL.scale.set(1, 0.75, 1);
+const pauldronR = pauldronL.clone();
+pauldronR.position.x = 0.44;
+robot.add(pauldronL, pauldronR);
+robot.add(M(new THREE.BoxGeometry(0.1, 0.025, 0.09), MAT.glowViolet, -0.44, 2.41, 0));
+robot.add(M(new THREE.BoxGeometry(0.1, 0.025, 0.09), MAT.glowViolet, 0.44, 2.41, 0));
+
+/* --- arms (pivot groups) --- */
+function buildHand() {
+  const hand = new THREE.Group();
+  hand.add(M(new THREE.BoxGeometry(0.075, 0.09, 0.05), MAT.armor, 0, -0.045, 0));
+  for (let i = -1; i <= 1; i++) {
+    hand.add(M(new THREE.BoxGeometry(0.02, 0.075, 0.02), MAT.white, i * 0.024, -0.125, 0.008));
+  }
+  const thumb = M(new THREE.BoxGeometry(0.02, 0.06, 0.02), MAT.white, 0.045, -0.07, 0.02);
+  thumb.rotation.z = -0.5;
+  hand.add(thumb);
+  return hand;
+}
+
+function buildArm(side) {
+  const shoulder = new THREE.Group();
+  shoulder.position.set(0.38 * side, 2.2, 0);
+  shoulder.add(M(new THREE.CapsuleGeometry(0.068, 0.32, 6, 14), MAT.armor, 0, -0.23, 0));
+  shoulder.add(M(new THREE.SphereGeometry(0.072, 14, 14), MAT.dark, 0, -0.44, 0));
+  const foreGroup = new THREE.Group();
+  foreGroup.position.set(0, -0.44, 0);
+  foreGroup.add(M(new THREE.CapsuleGeometry(0.058, 0.28, 6, 14), MAT.white, 0, -0.2, 0));
+  foreGroup.add(M(new THREE.BoxGeometry(0.062, 0.03, 0.062), MAT.glowCyan, 0, -0.36, 0));
+  const hand = buildHand();
+  hand.position.set(0, -0.42, 0);
+  foreGroup.add(hand);
+  shoulder.add(foreGroup);
+  robot.add(shoulder);
+  return { shoulder, foreGroup, hand };
+}
+const armL = buildArm(-1);
+const armR = buildArm(1);
+
+/* pose: left arm relaxed, right arm raised presenting the hologram */
+armL.shoulder.rotation.z = 0.1;
+armL.shoulder.rotation.x = 0.12;
+armL.foreGroup.rotation.x = -0.38;
+armR.shoulder.rotation.x = -0.85;
+armR.shoulder.rotation.z = -0.28;
+armR.foreGroup.rotation.x = -1.15;
+
+/* --- legs --- */
+function buildLeg(side) {
+  const hip = new THREE.Group();
+  hip.position.set(0.16 * side, 1.36, 0);
+  hip.add(M(new THREE.SphereGeometry(0.09, 14, 14), MAT.dark, 0, 0, 0));
+  hip.add(M(new THREE.CapsuleGeometry(0.082, 0.36, 6, 14), MAT.armor, 0, -0.28, 0));
+  const knee = new THREE.Group();
+  knee.position.set(0, -0.52, 0);
+  knee.add(M(new THREE.SphereGeometry(0.075, 14, 14), MAT.dark, 0, 0, 0));
+  knee.add(M(new THREE.BoxGeometry(0.05, 0.09, 0.04), MAT.glowCyan, 0, 0, 0.065));
+  knee.add(M(new THREE.CapsuleGeometry(0.068, 0.4, 6, 14), MAT.white, 0, -0.3, 0));
+  const foot = M(new THREE.BoxGeometry(0.13, 0.09, 0.26), MAT.armor, 0, -0.56, 0.05);
+  knee.add(foot);
+  knee.add(M(new THREE.BoxGeometry(0.1, 0.04, 0.06), MAT.glowViolet, 0, -0.56, 0.17));
+  hip.add(knee);
+  robot.add(hip);
+  return { hip, knee };
+}
+const legL = buildLeg(-1);
+const legR = buildLeg(1);
+legL.hip.rotation.z = 0.05;
+legR.hip.rotation.z = -0.05;
+legL.knee.rotation.x = 0.04;
+legR.knee.rotation.x = 0.04;
+
+/* ============================================================
+   MoE MODULES — pulsing "expert" blocks on back & shoulders
+   ============================================================ */
+const moeModules = [];
+function addMoe(x, y, z, ry) {
+  const mat = MAT.glowViolet.clone();
+  const mod = M(new THREE.BoxGeometry(0.085, 0.062, 0.035), mat, x, y, z);
+  mod.rotation.y = ry || 0;
+  robot.add(mod);
+  moeModules.push({
+    mat,
+    base: 0.9 + Math.random() * 0.6,
+    amp: 1.3 + Math.random() * 1.2,
+    speed: 1.2 + Math.random() * 2.4,
+    phase: Math.random() * Math.PI * 2
+  });
+}
+/* back grid: 2 columns x 4 rows on the backpack */
+for (let r = 0; r < 4; r++) {
+  for (let c = 0; c < 2; c++) {
+    addMoe(-0.1 + 0.2 * c, 2.2 - r * 0.095, -0.275, 0);
+  }
+}
+/* shoulder modules */
+addMoe(-0.44, 2.32, 0.12, 0.4);
+addMoe(0.44, 2.32, 0.12, -0.4);
+
+/* ============================================================
+   HOLOGRAM — animated canvas panel near right hand
+   ============================================================ */
+const holoCanvas = document.createElement('canvas');
+holoCanvas.width = 512;
+holoCanvas.height = 288;
+const hctx = holoCanvas.getContext('2d');
+const holoTex = new THREE.CanvasTexture(holoCanvas);
+holoTex.colorSpace = THREE.SRGBColorSpace;
+
+const hologram = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.95, 0.53),
+  new THREE.MeshBasicMaterial({
+    map: holoTex, transparent: true, side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending, depthWrite: false
+  })
+);
+const HOLO_HOME = new THREE.Vector3(0.82, 1.98, 0.55);
+hologram.position.copy(HOLO_HOME);
+hologram.rotation.y = -0.45;
+scene.add(hologram);
+
+const holoBase = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.1, 0.14, 0.02, 24),
+  MAT.glowCyan.clone()
+);
+holoBase.position.set(HOLO_HOME.x, 1.35, HOLO_HOME.z);
+scene.add(holoBase);
+
+const holoBeam = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.02, 0.12, 0.62, 16, 1, true),
+  new THREE.MeshBasicMaterial({
+    color: 0x22d3ee, transparent: true, opacity: 0.12,
+    side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false
+  })
+);
+holoBeam.position.set(HOLO_HOME.x, 1.66, HOLO_HOME.z);
+scene.add(holoBeam);
+
+function drawHolo(t) {
+  const w = 512, h = 288;
+  hctx.fillStyle = '#000';
+  hctx.fillRect(0, 0, w, h);
+
+  /* frame */
+  hctx.strokeStyle = 'rgba(60, 200, 240, 0.9)';
+  hctx.lineWidth = 3;
+  hctx.strokeRect(8, 8, w - 16, h - 16);
+  hctx.strokeStyle = 'rgba(143, 127, 245, 0.5)';
+  hctx.lineWidth = 1;
+  hctx.strokeRect(16, 16, w - 32, h - 32);
+
+  /* header */
+  hctx.font = 'bold 26px Consolas, monospace';
+  hctx.fillStyle = '#7fe7ff';
+  hctx.fillText('QWEN-AGENT // MoE ROUTING', 30, 52);
+  hctx.font = '15px Consolas, monospace';
+  hctx.fillStyle = 'rgba(160, 140, 250, 0.95)';
+  hctx.fillText('EXPERT DISPATCH :: ACTIVE', 30, 76);
+
+  /* bars — expert activity */
+  const bars = 14;
+  const bw = 24, gap = 8;
+  const x0 = 30, yBase = 190;
+  for (let i = 0; i < bars; i++) {
+    const v = 0.5 + 0.5 * Math.sin(t * (1.1 + i * 0.13) + i * 1.7);
+    const bh = 14 + v * 82;
+    const grad = hctx.createLinearGradient(0, yBase - bh, 0, yBase);
+    grad.addColorStop(0, 'rgba(143, 127, 245, 0.95)');
+    grad.addColorStop(1, 'rgba(34, 211, 238, 0.85)');
+    hctx.fillStyle = grad;
+    hctx.fillRect(x0 + i * (bw + gap), yBase - bh, bw, bh);
+  }
+  hctx.strokeStyle = 'rgba(120, 200, 240, 0.6)';
+  hctx.beginPath();
+  hctx.moveTo(x0 - 6, yBase + 2);
+  hctx.lineTo(x0 + bars * (bw + gap) + 2, yBase + 2);
+  hctx.stroke();
+
+  /* waveform */
+  hctx.strokeStyle = 'rgba(127, 231, 255, 0.9)';
+  hctx.lineWidth = 2;
+  hctx.beginPath();
+  for (let x = 0; x <= w - 60; x += 4) {
+    const y = 228 + Math.sin(x * 0.045 + t * 3.2) * 10 * Math.sin(x * 0.011 + t * 1.3);
+    if (x === 0) hctx.moveTo(30 + x, y);
+    else hctx.lineTo(30 + x, y);
+  }
+  hctx.stroke();
+
+  /* footer */
+  const latency = Math.round(11 + 6 * (0.5 + 0.5 * Math.sin(t * 0.9)));
+  hctx.font = '16px Consolas, monospace';
+  hctx.fillStyle = 'rgba(140, 255, 220, 0.9)';
+  hctx.fillText('EXPERTS 8/8 ONLINE   LATENCY ' + latency + 'ms   T+' + t.toFixed(1) + 's', 30, 262);
+
+  holoTex.needsUpdate = true;
+}
+drawHolo(0);
+
+/* ============================================================
+   CONTROLS & UI
+   ============================================================ */
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 1.7, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.minDistance = 2.2;
+controls.maxDistance = 18;
+controls.maxPolarAngle = Math.PI * 0.52;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 0.7;
+
+let paused = false;
+const btnPause = document.getElementById('btn-pause');
+const btnReset = document.getElementById('btn-reset');
+
+btnPause.addEventListener('click', () => {
+  paused = !paused;
+  btnPause.innerHTML = paused ? '&#9654; RESUME' : '&#10074;&#10074; PAUSE';
+  controls.autoRotate = !paused;
+});
+btnReset.addEventListener('click', () => {
+  camera.position.copy(CAM_HOME);
+  controls.target.set(0, 1.7, 0);
+  controls.update();
+});
+
+const STATUS_MSGS = [
+  'BOOT SEQUENCE COMPLETE',
+  'ROUTING TOKENS THROUGH EXPERT CLUSTERS',
+  'GATEWAY NETWORK :: STABLE',
+  'LOAD BALANCING 8/8 EXPERTS',
+  'CORE TEMPERATURE NOMINAL',
+  'ATTENTION SPANS SYNCHRONIZED',
+  'SHARED EXPERTS WARM — CACHE HIT 97%',
+  'DISPATCH LATENCY WITHIN BUDGET'
+];
+let statusIdx = 0;
+const statusText = document.getElementById('status-text');
+setInterval(() => {
+  statusIdx = (statusIdx + 1) % STATUS_MSGS.length;
+  statusText.textContent = STATUS_MSGS[statusIdx];
+}, 3800);
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+/* ============================================================
+   ANIMATION LOOP
+   ============================================================ */
+const clock = new THREE.Clock();
+let t = 0;
+let frame = 0;
+let loaded = false;
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  if (!paused) t += dt;
+
+  /* core rings */
+  ring1.rotation.x = t * 1.3;
+  ring1.rotation.y = t * 0.7;
+  ring2.rotation.y = t * 1.1;
+  ring2.rotation.z = t * 0.6;
+  ring3.rotation.x = -t * 0.8;
+  ring3.rotation.z = -t * 1.0;
+  const pulse = 0.5 + 0.5 * Math.sin(t * 2.2);
+  MAT.glowCyan.emissiveIntensity = 2.0 + pulse * 1.2;
+  coreLight.intensity = 18 + pulse * 16;
+  core.scale.setScalar(1 + pulse * 0.08);
+
+  /* MoE expert pulses */
+  for (const m of moeModules) {
+    m.mat.emissiveIntensity = m.base + m.amp * (0.5 + 0.5 * Math.sin(t * m.speed + m.phase));
+  }
+
+  /* idle motion */
+  if (!paused) {
+    robot.position.y = Math.sin(t * 1.1) * 0.02;
+    headGroup.rotation.y = Math.sin(t * 0.45) * 0.22;
+    headGroup.rotation.x = Math.sin(t * 0.7 + 1) * 0.05;
+    armL.shoulder.rotation.x = 0.12 + Math.sin(t * 0.9) * 0.04;
+    armR.shoulder.rotation.x = -0.85 + Math.sin(t * 0.8 + 2) * 0.05;
+    antennaTip.material.emissiveIntensity = 1.4 + 1.6 * (0.5 + 0.5 * Math.sin(t * 4));
+  }
+
+  /* hologram */
+  frame++;
+  if (frame % 2 === 0) drawHolo(t);
+  hologram.position.y = HOLO_HOME.y + Math.sin(t * 1.6) * 0.025;
+  holoBeam.material.opacity = 0.09 + 0.05 * (0.5 + 0.5 * Math.sin(t * 3.1));
+  holoBase.rotation.y = t * 0.8;
+
+  /* halo ring & particles */
+  haloRing.material.opacity = 0.25 + 0.15 * pulse;
+  haloRing.scale.setScalar(1 + pulse * 0.03);
+  if (!paused) {
+    const pos = pGeo.attributes.position;
+    for (let i = 0; i < P_COUNT; i++) {
+      let y = pos.getY(i) + pSpd[i] * dt;
+      if (y > 5.5) y = 0;
+      pos.setY(i, y);
+    }
+    pos.needsUpdate = true;
+    particles.rotation.y += dt * 0.02;
+  }
+
+  controls.update();
+  renderer.render(scene, camera);
+
+  if (!loaded) {
+    loaded = true;
+    const el = document.getElementById('loading');
+    el.style.opacity = '0';
+    setTimeout(() => el.remove(), 650);
+  }
+}
+animate();
+</script>
+</body>
+</html>
