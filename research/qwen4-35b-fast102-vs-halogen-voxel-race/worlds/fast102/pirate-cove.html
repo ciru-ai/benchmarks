@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pirate Cove — Voxel Art</title>
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #7ec8ea; }
+  canvas { display: block; }
+  #ui {
+    position: fixed; left: 18px; top: 16px; z-index: 10;
+    font-family: "Georgia", serif; color: #fff8e6;
+    text-shadow: 0 2px 8px rgba(0,0,0,.55);
+    pointer-events: none; user-select: none;
+    transition: opacity .4s;
+  }
+  #ui h1 { margin: 0 0 2px; font-size: 26px; letter-spacing: 2px; }
+  #ui .sub { font-size: 13px; opacity: .92; font-family: Verdana, sans-serif; }
+  #ui .hint { margin-top: 8px; font-size: 11px; opacity: .75; font-family: Verdana, sans-serif; }
+  body.noUI #ui { opacity: 0; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<div id="ui">
+  <h1>&#9760; PIRATE COVE</h1>
+  <div class="sub">Hidden sea cave &middot; clifftop fortress &middot; galleon at anchor</div>
+  <div class="hint">drag&nbsp;:&nbsp;orbit &nbsp;|&nbsp; scroll&nbsp;:&nbsp;zoom &nbsp;|&nbsp; H&nbsp;:&nbsp;hide UI</div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+
+/* ============================== WORLD DATA ============================== */
+const N = 64, YW = 4;                       // grid size, water level (top water block y)
+let seed = 41;
+const R = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+
+const C = {
+  sand:      0xe9d39a, sandWet: 0xd8bd82, sandDark: 0xc4a76e,
+  grass:     0x63b04b, grassD:  0x4f9a3e,
+  dirt:      0x9a7748, ground:  0x8a6a42,
+  rock:      0x8a7f72, rockD:   0x6b6156, rockL: 0xa1968a,
+  stone:     0x9b948a, stoneD:  0x7d766c,
+  roofRed:   0xb03a2e, roofRedD:0x8f2c22,
+  wood:      0x6b4626, woodD:   0x4e3118, woodL: 0x8a5a32, plank: 0xa5793f,
+  hull:      0x5a3620, hullD:   0x3e2413, trim:  0xc8902c,
+  sailBlack: 0x23232b, sailCream:0xe8ddc0, sailStripe: 0xb03a2e,
+  leaf:      0x3fa34d, leafD:   0x2f8a3c, coconut: 0x5a3a1e,
+  water:     0x27b8c9, waterD:  0x1a97ad, foam:  0xaef0e8,
+  gold:      0xffc861, flame:   0xff8c2a, ember: 0xffd27a,
+  white:     0xf2f2ee, black:   0x1c1c22, red:   0xd43b2f,
+  barrel:    0x7a4a24, rope:    0xb9a06a,
+};
+
+const H = [];                                // terrain height per column
+for (let x = 0; x < N; x++) { H[x] = []; for (let z = 0; z < N; z++) {
+  let h = 0;
+  const dx = (x - 32) / 27, dz = (z - 28) / 17, d = dx * dx + dz * dz;
+  if (d < 1) h = 1 + Math.round(6 * (1 - d));
+  if (x >= 4 && x <= 59 && z >= 4 && z <= 17) {          // great cliff
+    h = 16;
+    if (z === 17) h = 16 - ((x * 13) % 5 === 0 ? 1 : 0);
+  }
+  if (x >= 43 && x <= 52 && z >= 38) h = 0;              // inlet where the galleon rides
+  H[x][z] = h;
+}}
+
+const solid = new Map();
+const K = (x, y, z) => x + ',' + y + ',' + z;
+const put = (x, y, z, c) => solid.set(K(x, y, z), c);
+const has = (x, y, z) => solid.has(K(x, y, z));
+const glowSet = new Set();
+const putGlow = (x, y, z, c) => { put(x, y, z, c); glowSet.add(K(x, y, z)); };
+const gy = (x, z) => H[Math.max(0, Math.min(N - 1, x | 0))][Math.max(0, Math.min(N - 1, z | 0))];
+
+function box(x0, y0, z0, x1, y1, z1, c, glow) {
+  const f = glow ? putGlow : put;
+  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) f(x, y, z, c);
+}
+
+/* ------------------------------ terrain fill ------------------------------ */
+for (let x = 0; x < N; x++) for (let z = 0; z < N; z++) {
+  const h = H[x][z];
+  for (let y = 0; y <= h; y++) {
+    let c;
+    if (y < h) c = (h >= 14) ? C.ground : (h >= 5 ? C.dirt : C.sandDark);
+    else if (h >= 14) c = ((x * 7 + z * 13) % 11 === 0) ? C.grass : C.rock;      // clifftop
+    else if (h <= 2) c = C.sandDark;                                              // sea floor
+    else c = ((x * 5 + z * 3) % 17 === 0) ? C.grassD : C.sand;                    // beach
+    put(x, y, z, c);
+  }
+}
+/* darker rock banding on the cliff face */
+for (let x = 4; x <= 59; x++) for (let y = 0; y <= 16; y++)
+  if (has(x, y, 17) && (y % 5 === 2 || (x + y) % 9 === 0)) solid.set(K(x, y, 17), C.rockD);
+
+/* ------------------------------ hidden sea cave ------------------------------ */
+for (let x = 28; x <= 36; x++) for (let y = 5; y <= 10; y++) for (let z = 12; z <= 18; z++)
+  solid.delete(K(x, y, z));
+for (let x = 27; x <= 37; x++) put(x, 4, 17, C.rockD);       // cave sill at waterline
+for (let y = 5; y <= 11; y++) { put(27, y, 17, C.rockD); put(37, y, 17, C.rockD); }
+for (let x = 27; x <= 37; x++) put(x, 11, 17, C.rockD);
+put(28, 12, 17, C.rockD); put(36, 12, 17, C.rockD); put(32, 13, 17, C.rockD);    // keystone flourish
+for (let z = 12; z <= 17; z++) {                          // cave interior ribs
+  put(28, 11, z, C.rockD); put(36, 11, z, C.rockD);
+}
+/* treasure hoard inside the cave */
+box(31, 5, 13, 33, 5, 14, C.barrel);                      // chest body
+box(31, 6, 13, 33, 6, 14, C.gold, true);                  // glowing gold lid
+put(30, 5, 13, C.gold, true); put(34, 5, 14, C.gold, true); put(32, 5, 15, C.gold, true);
+put(29, 7, 13, C.flame, true); put(29, 6, 13, C.woodD);   // cave torches
+put(35, 7, 13, C.flame, true); put(35, 6, 13, C.woodD);
+
+/* ------------------------------ clifftop fortress ------------------------------ */
+for (let x = 5; x <= 58; x++) {                           // curtain wall along the cliff edge
+  for (let y = 17; y <= 19; y++) put(x, y, 17, (x + y) % 2 ? C.stone : C.stoneD);
+  if (x % 2 === 0) put(x, 20, 17, C.stone);               // crenellations
+}
+function tower(cx, cz) {
+  box(cx - 3, 17, cz - 3, cx + 3, 24, cz + 3, C.stone);
+  box(cx - 3, 17, cz - 3, cx + 3, 24, cz + 3, C.stone);
+  for (let x = cx - 3; x <= cx + 3; x++) for (let z = cz - 3; z <= cz + 3; z++)
+    if (x === cx - 3 || x === cx + 3 || z === cz - 3 || z === cz + 3) { put(x, 25, z, C.stoneD); if ((x + z) % 2 === 0) put(x, 26, z, C.stoneD); }
+  for (let x = cx - 2; x <= cx + 2; x++) put(x, 25, cz, C.roofRed);   // red pyramid roof
+  for (let x = cx - 1; x <= cx + 1; x++) put(x, 26, cz, C.roofRedD);
+  put(cx, 27, cz, C.roofRedD); put(cx, 28, cz, C.trim);
+}
+tower(8, 8); tower(55, 8);
+box(26, 17, 5, 38, 23, 14, C.stone);                      // keep
+for (let x = 26; x <= 38; x++) for (let z = 5; z <= 14; z++)
+  if (x === 26 || x === 38 || z === 5 || z === 14) { put(x, 24, z, C.stoneD); if ((x + z) % 2 === 0) put(x, 25, z, C.stone); }
+box(27, 24, 6, 37, 24, 13, C.roofRed);                    // keep roof
+box(28, 25, 7, 36, 25, 12, C.roofRedD);
+box(29, 26, 8, 35, 26, 11, C.roofRed);
+box(30, 27, 9, 34, 27, 10, C.roofRedD);
+box(31, 20, 5, 33, 22, 5, C.woodD);                       // keep gate
+put(32, 21, 5, C.trim);
+for (let x = 10; x <= 54; x += 6) { put(x, 20, 17, C.ember, true); }   // wall torches
+for (const cx of [16, 25, 40, 49]) { put(cx, 17, 18, C.black); put(cx + 1, 17, 18, C.black); }  // cannons
+
+/* stairs climbing the cliff face from the beach */
+for (let i = 0; i < 11; i++) {
+  const x = 50, z = 24 - i, y = 7 + i;
+  put(x, y, z, C.plank); put(x + 1, y, z, C.plank);
+  for (let yy = gy(x, z) + 1; yy < y; yy++) { put(x, yy, z, C.rockD); put(x + 1, yy, z, C.rockD); }
+}
+
+/* ------------------------------ palms ------------------------------ */
+function palm(x, z) {
+  const h = H[x][z]; if (h < 3 || h > 13) return false;
+  let y = h + 1; const th = 4 + ((x + z) % 3); const bend = (x % 2) ? 1 : -1;
+  for (let i = 0; i < th; i++) { put(x + (i > th - 2 ? bend : 0), y + i, z, i % 2 ? C.woodL : C.wood); }
+  const tx = x + bend, ty = y + th, tz = z;
+  for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) {
+    const r = Math.abs(a) + Math.abs(b);
+    if (r <= 3 && r > 0) {
+      put(tx + a, ty + (r >= 3 ? -1 : 0), tz + b, (a + b) % 2 ? C.leaf : C.leafD);
+      if (r >= 3) put(tx + a * 2, ty - 1, tz + b * 2, C.leafD);
+    }
+  }
+  put(tx, ty + 1, tz, C.coconut); put(tx + 1, ty, tz, C.coconut);
+  return true;
+}
+[[15, 38], [20, 41], [27, 42], [36, 42], [41, 39], [46, 34], [52, 30],
+ [10, 26], [24, 36], [38, 35], [55, 24], [13, 33], [30, 39], [44, 30]]
+  .forEach(([x, z]) => palm(x, z));
+
+/* ------------------------------ beach hut ------------------------------ */
+box(20, 6, 30, 24, 9, 33, C.wood);
+box(20, 6, 30, 24, 9, 33, C.wood);
+for (let x = 20; x <= 24; x++) for (let z = 30; z <= 33; z++)
+  if (x === 20 || x === 24 || z === 30 || z === 33) put(x, 10, z, C.woodD);
+box(19, 11, 29, 25, 11, 34, C.plank); box(20, 12, 30, 24, 12, 33, C.plank);
+box(22, 6, 30, 22, 8, 30, C.black);                       // doorway
+put(24, 8, 30, C.ember, true);                            // lit window
+put(19, 7, 34, C.flame, true); put(19, 6, 34, C.woodD);   // torch by the door
+
+/* ------------------------------ docks ------------------------------ */
+function dock(x0, z0, x1, z1) {
+  for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
+    put(x, 6, z, (x + z) % 2 ? C.plank : C.woodL);
+    if ((x === x0 || x === x1) && z % 3 === 0) for (let y = 0; y < 6; y++) put(x, y, z, C.woodD);
+  }
+}
+dock(30, 44, 32, 54);                                     // main dock
+put(30, 7, 45, C.ember, true); put(32, 7, 52, C.ember, true);   // dock lanterns
+box(30, 7, 47, 30, 8, 47, C.barrel); box(32, 7, 50, 32, 8, 50, C.barrel);
+box(31, 7, 53, 31, 7, 53, C.woodL);
+dock(44, 38, 45, 43);                                     // gangplank to the galleon
+put(44, 7, 43, C.ember, true);
+box(33, 6, 42, 33, 7, 42, C.woodD); put(33, 8, 42, C.rope);     // mooring post + rope coil
+
+/* beach campfire + X marks the spot */
+put(28, 5, 40, C.woodD); put(29, 5, 40, C.woodD); put(28, 6, 40, C.flame, true);
+put(29, 6, 41, C.ember, true);
+for (const [a, b] of [[0, 0], [1, 1], [-1, -1], [1, -1], [-1, 1]])
+  put(37 + a, gy(37 + a, 44 + b) + 1, 44 + b, C.rockD);
+
+/* small rowboat near the main dock */
+box(25, 5, 49, 27, 5, 53, C.hull);
+put(25, 6, 49, C.hullD); put(27, 6, 49, C.hullD); put(25, 6, 53, C.hullD); put(27, 6, 53, C.hullD);
+put(26, 5, 51, C.plank); put(26, 6, 50, C.woodL);
+
+/* ============================== GALLEON ============================== */
+const shipVox = [], shipGlow = [];
+const SP = (x, y, z, c) => shipVox.push([x, y, z, c]);
+const SPG = (x, y, z, c) => { SP(x, y, z, c); shipGlow.push([x, y, z, c]); };
+const shipAt = new Set();
+const sPut = (x, y, z, c) => { SP(x, y, z, c); shipAt.add(x + ',' + y + ',' + z); };
+const sHas = (x, y, z) => shipAt.has(x + ',' + y + ',' + z);
+
+const WIDTH = { '-7': 2, '-6': 3, '-5': 3, '-4': 4, '-3': 4, '-2': 5, '-1': 5, '0': 5, '1': 5, '2': 4, '3': 4, '4': 3, '5': 3, '6': 2, '7': 1 };
+for (let lz = -7; lz <= 7; lz++) {
+  const w = WIDTH[String(lz)];
+  for (let lx = -w; lx <= w; lx++) {
+    sPut(lx, 0, lz, C.hullD);                                     // keel floor
+    if (Math.abs(lx) === w) {                                     // hull sides
+      for (let y = 1; y <= 3; y++) sPut(lx, y, lz, y === 3 ? C.trim : (y === 1 ? C.hullD : C.hull));
+    } else if (lz > -6 && lz < 6) {
+      sPut(lx, 2, lz, (lx + lz) % 2 ? C.plank : C.woodL);         // deck
+    }
+  }
+}
+/* stern castle */
+for (let lx = -2; lx <= 2; lx++) for (let lz = -7; lz <= -5; lz++) {
+  sPut(lx, 4, lz, C.plank);
+  if (Math.abs(lx) === 2 || lz === -7) { sPut(lx, 5, lz, C.hull); sPut(lx, 6, lz, C.trim); }
+}
+/* bowsprit + figurehead */
+sPut(0, 3, 8, C.woodD); sPut(0, 4, 9, C.woodD); sPut(0, 4, 10, C.trim);
+/* masts, yards, crow's nest */
+for (let y = 1; y <= 14; y++) sPut(0, y, -1, C.wood);             // main mast
+for (let y = 1; y <= 10; y++) sPut(0, y, 4, C.wood);              // fore mast
+for (let y = 1; y <= 7; y++) sPut(0, y, -6, C.woodD);             // mizzen
+for (let lx = -1; lx <= 1; lx++) for (let lz = -2; lz <= 0; lz++) sPut(lx, 11, lz, C.woodD);  // crow's nest
+for (let lx = -4; lx <= 4; lx++) sPut(lx, 12, -1, C.woodD);       // main yard
+for (let lx = -3; lx <= 3; lx++) sPut(lx, 9, 4, C.woodD);         // fore yard
+/* black main sail with jolly roger */
+for (let lx = -3; lx <= 3; lx++) for (let y = 7; y <= 11; y++) {
+  const sk = [[0, 10], [-1, 9], [0, 9], [1, 9], [0, 8], [-2, 8], [2, 8], [-1, 7], [1, 7]];
+  const isSkull = sk.some(([a, b]) => a === lx && b === y);
+  sPut(lx, y, -1, isSkull ? C.white : C.sailBlack);
+}
+/* cream fore sail with red stripe */
+for (let lx = -2; lx <= 2; lx++) for (let y = 6; y <= 8; y++)
+  sPut(lx, y, 4, y === 7 ? C.sailStripe : C.sailCream);
+/* mizzen lateen-ish sail */
+for (let k = 0; k < 4; k++) for (let lx = -2 + k; lx <= 2; lx++) sPut(lx, 3 + k, -6, k % 2 ? C.sailCream : C.sailBlack);
+/* stern lantern + deck detail */
+SPG(2, 7, -7, C.ember); sPut(2, 6, -7, C.woodD);
+sPut(-2, 3, 2, C.barrel); sPut(2, 3, 0, C.barrel); sPut(1, 3, -4, C.woodL);
+/* black pennant on main mast */
+for (let k = 0; k < 4; k++) sPut(1 + k, 14, -1, k < 2 ? C.black : C.red);
+
+/* ============================== SCENE SETUP ============================== */
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x8fd4f2);
+scene.fog = new THREE.Fog(0xa8dff2, 130, 300);
+
+const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 600);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const hemi = new THREE.HemisphereLight(0xcfe8ff, 0xd8c49a, 0.85);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xfff1cf, 1.6);
+sun.position.set(70, 95, 40);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -80; sun.shadow.camera.right = 80;
+sun.shadow.camera.top = 80; sun.shadow.camera.bottom = -80;
+sun.shadow.camera.far = 300;
+sun.shadow.bias = -0.0006;
+scene.add(sun);
+const caveLight = new THREE.PointLight(0xffa64d, 30, 16, 2);
+caveLight.position.set(32, 7, 14.5);
+scene.add(caveLight);
+
+/* ------------------------------ build instanced voxels ------------------------------ */
+const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+const solidMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+const glowMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+const solids = [], glows = [];
+for (const [k, c] of solid) {
+  const [x, y, z] = k.split(',').map(Number);
+  const exposed = !has(x + 1, y, z) || !has(x - 1, y, z) || !has(x, y + 1, z) ||
+                  !has(x, y - 1, z) || !has(x, y, z + 1) || !has(x, y, z - 1);
+  if (!exposed) continue;
+  (glowSet.has(k) ? glows : solids).push([x, y, z, c]);
+}
+
+const M4 = new THREE.Matrix4(), COL = new THREE.Color();
+function makeInstanced(list, material, castS = true) {
+  const m = new THREE.InstancedMesh(boxGeo, material, list.length);
+  list.forEach((v, i) => {
+    M4.makeTranslation(v[0] + 0.5, v[1] + 0.5, v[2] + 0.5);
+    m.setMatrixAt(i, M4);
+    m.setColorAt(i, COL.setHex(v[3]));
+  });
+  m.castShadow = castS; m.receiveShadow = true;
+  m.instanceMatrix.needsUpdate = true;
+  if (m.instanceColor) m.instanceColor.needsUpdate = true;
+  return m;
+}
+scene.add(makeInstanced(solids, solidMat));
+scene.add(makeInstanced(glows, glowMat, false));
+
+/* ------------------------------ animated water ------------------------------ */
+const waterCells = [];
+for (let x = 0; x < N; x++) for (let z = 0; z < N; z++) {
+  if (H[x][z] >= YW) continue;
+  let foam = false;
+  for (const [ax, az] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const nx = x + ax, nz = z + az;
+    if (nx >= 0 && nz >= 0 && nx < N && nz < N && H[nx][nz] >= YW - 1 && H[nx][nz] > H[x][z]) foam = true;
+  }
+  const deep = H[x][z] <= 1;
+  waterCells.push([x, YW, z, foam ? C.foam : (deep ? C.waterD : C.water)]);
+}
+const waterMesh = makeInstanced(waterCells, new THREE.MeshLambertMaterial({
+  color: 0xffffff, transparent: true, opacity: 0.92,
+}), false);
+scene.add(waterMesh);
+
+/* ------------------------------ galleon group (rocks on the swell) ------------------------------ */
+const ship = new THREE.Group();
+ship.add(makeInstanced(shipVox.filter((v, i) => {
+  return !(v[0] === 0 && v[1] === 12 && v[2] === -1);
+}), solidMat));
+ship.add(makeInstanced(shipGlow, glowMat, false));
+ship.position.set(47, 2.6, 48);
+ship.rotation.y = 0.12;
+scene.add(ship);
+
+/* fluttering flags */
+function flag(color, x, y, z, parent, w = 2.6, h = 1.5) {
+  const f = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.12), new THREE.MeshLambertMaterial({ color }));
+  f.position.set(x + w / 2, y, z);
+  f.castShadow = true;
+  parent.add(f);
+  return f;
+}
+const shipFlag = flag(0x1c1c22, 0, 15.2, -1, ship, 2.2, 1.2);
+const keepFlag = flag(0xd43b2f, 32, 30.2, 9.5, scene);
+const towerFlag1 = flag(0xffc861, 8, 29.2, 8, scene, 1.8, 1.0);
+const towerFlag2 = flag(0xffc861, 55, 29.2, 8, scene, 1.8, 1.0);
+
+/* ------------------------------ drifting clouds & gulls ------------------------------ */
+const clouds = new THREE.Group();
+const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.92 });
+function cloud(cx, cy, cz, s) {
+  const g = new THREE.Group();
+  for (let i = 0; i < 7; i++) {
+    const b = new THREE.Mesh(boxGeo, cloudMat);
+    b.scale.set(3 + R() * 4, 1.6 + R() * 1.4, 2.5 + R() * 3);
+    b.position.set((R() - 0.5) * s * 3, (R() - 0.5) * 2, (R() - 0.5) * s * 2);
+    g.add(b);
+  }
+  g.position.set(cx, cy, cz);
+  clouds.add(g);
+}
+cloud(10, 42, 12, 3); cloud(48, 46, 50, 3.5); cloud(30, 44, 66, 2.5); cloud(64, 40, 20, 3);
+scene.add(clouds);
+
+const gulls = new THREE.Group();
+const gullMat = new THREE.MeshLambertMaterial({ color: 0xf6f6f2 });
+for (let i = 0; i < 4; i++) {
+  const g = new THREE.Group();
+  const l = new THREE.Mesh(boxGeo, gullMat); l.scale.set(1.4, 0.16, 0.4); l.position.x = -0.7;
+  const r = new THREE.Mesh(boxGeo, gullMat); r.scale.set(1.4, 0.16, 0.4); r.position.x = 0.7;
+  g.add(l, r); g.userData = { l, r, a: R() * Math.PI * 2, rad: 30 + i * 7, h: 30 + i * 3, sp: 0.12 + R() * 0.1 };
+  gulls.add(g);
+}
+scene.add(gulls);
+
+/* ============================== CAMERA / UI ============================== */
+if (new URLSearchParams(location.search).has('noUI')) document.body.classList.add('noUI');
+addEventListener('keydown', (e) => {
+  if (e.key === 'h' || e.key === 'H') document.body.classList.toggle('noUI');
+});
+
+let theta = 0.9, phi = 1.12, radius = 72;
+const target = new THREE.Vector3(33, 7, 30);
+let dragging = false, px = 0, py = 0, idle = 0;
+addEventListener('pointerdown', (e) => { dragging = true; px = e.clientX; py = e.clientY; idle = 0; });
+addEventListener('pointerup', () => { dragging = false; });
+addEventListener('pointermove', (e) => {
+  if (!dragging) return;
+  theta -= (e.clientX - px) * 0.005;
+  phi = Math.max(0.35, Math.min(1.45, phi - (e.clientY - py) * 0.004));
+  px = e.clientX; py = e.clientY; idle = 0;
+});
+addEventListener('wheel', (e) => {
+  radius = Math.max(45, Math.min(150, radius + e.deltaY * 0.05));
+  idle = 0;
+}, { passive: true });
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+/* ============================== ANIMATE ============================== */
+const clock = new THREE.Clock();
+const WM = new THREE.Matrix4();
+function animate() {
+  requestAnimationFrame(animate);
+  const t = clock.getElapsedTime();
+
+  /* water swell */
+  for (let i = 0; i < waterCells.length; i++) {
+    const [x, , z] = waterCells[i];
+    const y = YW + 0.5 + Math.sin(t * 1.4 + x * 0.45 + z * 0.32) * 0.14;
+    WM.makeTranslation(x + 0.5, y, z + 0.5);
+    waterMesh.setMatrixAt(i, WM);
+  }
+  waterMesh.instanceMatrix.needsUpdate = true;
+
+  /* galleon rocking */
+  ship.position.y = 2.6 + Math.sin(t * 0.9) * 0.18;
+  ship.rotation.z = Math.sin(t * 0.7) * 0.018;
+  ship.rotation.x = Math.sin(t * 0.55 + 1) * 0.012;
+
+  /* flags flutter */
+  shipFlag.rotation.y = Math.sin(t * 3.2) * 0.35;
+  keepFlag.rotation.y = Math.sin(t * 2.6) * 0.3;
+  towerFlag1.rotation.y = Math.sin(t * 2.9 + 1) * 0.3;
+  towerFlag2.rotation.y = Math.sin(t * 3.1 + 2) * 0.3;
+
+  /* clouds drift */
+  clouds.children.forEach((c, i) => { c.position.x += 0.008 + i * 0.003; if (c.position.x > 110) c.position.x = -40; });
+
+  /* gulls circling */
+  gulls.children.forEach((g) => {
+    const u = g.userData; u.a += u.sp * 0.016;
+    g.position.set(32 + Math.cos(u.a) * u.rad, u.h + Math.sin(t + u.a) * 1.5, 28 + Math.sin(u.a) * u.rad);
+    g.rotation.y = -u.a;
+    u.l.rotation.z = Math.sin(t * 6 + u.a) * 0.5;
+    u.r.rotation.z = -Math.sin(t * 6 + u.a) * 0.5;
+  });
+
+  /* cave treasure shimmer */
+  caveLight.intensity = 26 + Math.sin(t * 5) * 6;
+
+  /* camera */
+  idle += 0.016;
+  if (!dragging && idle > 2.5) theta += 0.0016;
+  camera.position.set(
+    target.x + radius * Math.sin(phi) * Math.cos(theta),
+    target.y + radius * Math.cos(phi),
+    target.z + radius * Math.sin(phi) * Math.sin(theta)
+  );
+  camera.lookAt(target);
+
+  renderer.render(scene, camera);
+}
+animate();
+
+window.VOXEL_COUNT = solids.length + glows.length + waterCells.length + shipVox.length;
+</script>
+</body>
+</html>

@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Overgrown Ancient Jungle Temple — Voxel World</title>
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #06120a; height: 100%; }
+  #app { position: fixed; inset: 0; }
+  #hud {
+    position: fixed; left: 18px; bottom: 16px; color: #eafbe7;
+    font-family: "Segoe UI", system-ui, sans-serif; pointer-events: none;
+    text-shadow: 0 2px 8px rgba(0,0,0,.8); transition: opacity .4s;
+  }
+  #hud h1 { margin: 0 0 4px; font-size: 20px; letter-spacing: .06em; font-weight: 700; }
+  #hud p  { margin: 0; font-size: 12px; opacity: .85; }
+  #hud.hidden { opacity: 0; }
+  #badge {
+    position: fixed; right: 18px; top: 14px; color: #7de8c8; font-size: 11px;
+    font-family: monospace; text-shadow: 0 2px 6px rgba(0,0,0,.8); transition: opacity .4s;
+  }
+  #badge.hidden { opacity: 0; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="hud">
+  <h1>🌿 Overgrown Ancient Jungle Temple</h1>
+  <p>drag to orbit · scroll to zoom · H hides this panel</p>
+</div>
+<div id="badge">voxel race · lane 5 · jungle-temple</div>
+
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+/* ------------------------------------------------------------------ */
+/* Renderer / scene                                                    */
+/* ------------------------------------------------------------------ */
+const app = document.getElementById('app');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+app.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x9fd8c9);
+scene.fog = new THREE.Fog(0x9fd8c9, 70, 190);
+
+const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 600);
+
+/* Lighting: warm sun through the canopy + cool sky bounce */
+const hemi = new THREE.HemisphereLight(0xcdeaff, 0x2c4a1c, 0.85);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xffe0b0, 1.5);
+sun.position.set(60, 90, 30);
+scene.add(sun);
+const fill = new THREE.DirectionalLight(0x66d9c0, 0.35);
+fill.position.set(-50, 30, -60);
+scene.add(fill);
+
+/* ------------------------------------------------------------------ */
+/* Voxel collection helpers                                            */
+/* ------------------------------------------------------------------ */
+let seed = 1337;
+function rnd() { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }
+function rndRange(a, b) { return a + rnd() * (b - a); }
+function pick(arr) { return arr[(rnd() * arr.length) | 0]; }
+
+const voxels = [];   // static world voxels {x,y,z,c}
+function vox(x, y, z, c) { voxels.push({ x, y, z, c }); }
+
+const dummy = new THREE.Object3D();
+function buildInstanced(list, size = 1) {
+  const geo = new THREE.BoxGeometry(size, size, size);
+  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+  const col = new THREE.Color();
+  for (let i = 0; i < list.length; i++) {
+    const v = list[i];
+    dummy.position.set(v.x, v.y, v.z);
+    dummy.scale.setScalar(v.s || 1);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+    col.set(v.c);
+    mesh.setColorAt(i, col);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  scene.add(mesh);
+  return mesh;
+}
+
+/* ------------------------------------------------------------------ */
+/* Terrain                                                             */
+/* ------------------------------------------------------------------ */
+const HALF = 40;
+const PYR = { x: -13, z: -8 };           // pyramid centre
+const CEN = { x: 22, z: 10, r: 9 };      // cenote centre / radius
+const CLIFF = { x0: 30, x1: 42, z0: -6, z1: 26, h: 11 };
+
+function baseHeight(x, z) {
+  // gentle rolling jungle floor
+  let h = 1 + Math.round(1.6 * Math.sin(x * 0.11) * Math.cos(z * 0.09) + 1.2 * Math.sin((x + z) * 0.07));
+  h = Math.max(0, Math.min(4, h));
+  // flatten around pyramid plaza
+  const dp = Math.max(Math.abs(x - PYR.x), Math.abs(z - PYR.z));
+  if (dp < 24) h = 2;
+  return h;
+}
+
+function terrainHeight(x, z) {
+  let h = baseHeight(x, z);
+  // cliff plateau behind the cenote
+  if (x >= CLIFF.x0 && x <= CLIFF.x1 && z >= CLIFF.z0 && z <= CLIFF.z1) {
+    const edge = Math.min(x - CLIFF.x0, CLIFF.x1 - x, z - CLIFF.z0, CLIFF.z1 - z);
+    h = edge < 2 ? Math.max(h, 5) : CLIFF.h;
+  }
+  // carve the cenote basin
+  const dc = Math.hypot(x - CEN.x, z - CEN.z);
+  if (dc < CEN.r) {
+    const t = 1 - dc / CEN.r;
+    h = Math.round(h * (1 - t) + (-2) * t); // dip to -2 in the middle
+  }
+  return h;
+}
+
+const GRASS = [0x4f9e3c, 0x59ad45, 0x43913a, 0x67bb4e, 0x3c8a34];
+const DIRT  = [0x6b4a2e, 0x75543a, 0x5d3f27];
+const STONE = [0x8f9199, 0x9ba0a8, 0x84878f, 0xa8adb5];
+const MOSS  = [0x4c8f45, 0x3f7f3c, 0x5aa050];
+
+for (let x = -HALF; x <= HALF; x++) {
+  for (let z = -HALF; z <= HALF; z++) {
+    const h = terrainHeight(x, z);
+    const dc = Math.hypot(x - CEN.x, z - CEN.z);
+    for (let y = 0; y <= h; y++) {
+      let c;
+      if (y === h) {
+        if (dc < CEN.r + 1.5 && h <= 1) c = pick([0xc9b98a, 0xd6c795, 0xbfae7e]); // sandy rim
+        else if (h >= 5) c = rnd() < 0.25 ? pick(MOSS) : pick(STONE);              // cliff rock
+        else c = pick(GRASS);
+        if (h <= 0) c = 0x37618c; // shadowed cenote floor
+      } else if (y >= h - 2) {
+        c = h >= 5 ? pick(STONE) : pick(DIRT);
+      } else {
+        c = 0x4a3520;
+      }
+      vox(x, y, z, c);
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Stepped stone pyramid                                               */
+/* ------------------------------------------------------------------ */
+const PYR_STEPS = 8;
+const PYR_BASE = 26;               // base half-extent
+let tierTop = 2;
+for (let s = 0; s < PYR_STEPS; s++) {
+  const half = Math.round(PYR_BASE - s * 2.9);
+  const y0 = tierTop, y1 = tierTop + 1;
+  for (let x = -half; x <= half; x++) {
+    for (let z = -half; z <= half; z++) {
+      for (let y = y0; y <= y1; y++) {
+        let c = pick(STONE);
+        if (rnd() < 0.22) c = pick(MOSS);                       // mossy overgrowth
+        if (rnd() < 0.05) c = 0x6f7d6a;                          // weathered
+        vox(PYR.x + x, y, PYR.z + z, c);
+      }
+    }
+  }
+  tierTop = y1 + 1;
+}
+
+/* front staircase (facing +z) */
+{
+  const sw = 3;
+  for (let s = 0; s < PYR_STEPS; s++) {
+    const half = Math.round(PYR_BASE - s * 2.9);
+    const zEdge = PYR.z + half;
+    for (let y = 2 + s; y >= 2; y--) {
+      for (let x = PYR.x - sw; x <= PYR.x + sw; x++) {
+        vox(x, y, zEdge + 1, rnd() < 0.15 ? pick(MOSS) : pick(STONE));
+      }
+    }
+  }
+}
+
+/* glowing turquoise glyphs on the front face */
+const GLYPH = 0x2ee6c8;
+for (let g = 0; g < 14; g++) {
+  const gx = PYR.x + Math.round(rndRange(-16, 16));
+  const gy = 3 + Math.round(rndRange(0, 9));
+  vox(gx, gy, PYR.z + Math.round(PYR_BASE - (gy - 3) / 1.4) + 1, GLYPH);
+}
+
+/* summit shrine */
+{
+  const top = tierTop;
+  for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) vox(PYR.x + x, top, PYR.z + z, pick(STONE));
+  for (let x = -2; x <= 2; x++) for (let z = -2; z <= 2; z++) for (let y = 1; y <= 2; y++)
+    vox(PYR.x + x, top + y, PYR.z + z, pick(STONE));
+  // open doorway on +z face
+  vox(PYR.x, top + 1, PYR.z + 2, 0x101418);
+  vox(PYR.x, top + 2, PYR.z + 2, 0x101418);
+  // golden idol inside, glowing
+  vox(PYR.x, top + 1, PYR.z + 1, 0xffc93c);
+  vox(PYR.x, top + 2, PYR.z + 1, 0xffdf7a);
+  vox(PYR.x, top + 3, PYR.z + 1, 0xffc93c);
+  // roof crest
+  for (let x = -2; x <= 2; x++) vox(PYR.x + x, top + 3, PYR.z, 0x8a5a2b);
+  for (let x = -1; x <= 1; x++) vox(PYR.x + x, top + 4, PYR.z, 0xa06a33);
+}
+
+/* ------------------------------------------------------------------ */
+/* Cenote water (animated, translucent)                                */
+/* ------------------------------------------------------------------ */
+const waterGeo = new THREE.BoxGeometry(CEN.r * 2 - 1, 0.7, CEN.r * 2 - 1);
+const waterMat = new THREE.MeshLambertMaterial({
+  color: 0x2ae0c8, transparent: true, opacity: 0.8, emissive: 0x14b8a6, emissiveIntensity: 1.15,
+});
+const water = new THREE.Mesh(waterGeo, waterMat);
+water.position.set(CEN.x, -0.6, CEN.z);
+scene.add(water);
+
+/* turquoise glow rim voxels around the pool */
+for (let a = 0; a < 60; a++) {
+  const ang = (a / 60) * Math.PI * 2;
+  const rx = Math.round(CEN.x + Math.cos(ang) * (CEN.r - 1));
+  const rz = Math.round(CEN.z + Math.sin(ang) * (CEN.r - 1));
+  vox(rx, 0, rz, 0x2ee6c8);
+}
+
+/* ------------------------------------------------------------------ */
+/* Waterfall (falling voxel particles)                                 */
+/* ------------------------------------------------------------------ */
+const FALL_TOP = 11, FALL_BOT = -1;
+const FALL_X = CLIFF.x0 + 1, FALL_Z0 = 6, FALL_Z1 = 12;
+const fallCount = 420;
+const fallList = [];
+for (let i = 0; i < fallCount; i++) {
+  fallList.push({
+    x: FALL_X + (rnd() < 0.3 ? 1 : 0),
+    y: rndRange(FALL_BOT, FALL_TOP),
+    z: Math.round(rndRange(FALL_Z0, FALL_Z1)),
+    v: rndRange(9, 16),
+    c: pick([0x9fe8ff, 0x6fd8e8, 0xbdf2ff, 0x46c8dc]),
+  });
+}
+const fallMesh = buildInstanced(fallList, 0.8);
+
+/* mist voxels at the base */
+for (let i = 0; i < 40; i++) {
+  const m = { x: FALL_X - rndRange(0, 3), y: rndRange(0, 2), z: rndRange(FALL_Z0 - 2, FALL_Z1 + 2), c: 0xdff7ff, s: rndRange(0.4, 0.9) };
+  voxels.push(m);
+}
+
+/* stream from waterfall toward cenote + out of the world edge */
+for (let x = FALL_X - 1; x > CEN.x; x--) { vox(x, 0, 9, 0x46c8dc); vox(x, 0, 10, 0x6fd8e8); }
+
+/* ------------------------------------------------------------------ */
+/* Jungle trees & palms                                                */
+/* ------------------------------------------------------------------ */
+const LEAF = [0x2f7a33, 0x3c9440, 0x57b04b, 0x1f6b2e, 0x6cc25a, 0x2a8f4a];
+const FRUIT = [0xff7043, 0xffc107, 0xe53935];
+const TRUNK = [0x6b4a2e, 0x7a5636, 0x5d3f27];
+
+function blocked(x, z) {
+  const dp = Math.max(Math.abs(x - PYR.x), Math.abs(z - PYR.z));
+  if (dp < 20) return true;
+  if (Math.hypot(x - CEN.x, z - CEN.z) < CEN.r + 3) return true;
+  if (x >= CLIFF.x0 - 2 && x <= CLIFF.x1 && z >= CLIFF.z0 - 2 && z <= CLIFF.z1) return true;
+  return false;
+}
+
+const treeSpots = [];
+for (let t = 0; t < 46; t++) {
+  let x, z, tries = 0;
+  do { x = Math.round(rndRange(-HALF + 3, HALF - 3)); z = Math.round(rndRange(-HALF + 3, HALF - 3)); tries++; }
+  while (blocked(x, z) && tries < 30);
+  if (tries >= 30) continue;
+  treeSpots.push({ x, z, y: terrainHeight(x, z) });
+}
+
+for (const s of treeSpots) {
+  const palm = rnd() < 0.3;
+  const th = palm ? Math.round(rndRange(6, 9)) : Math.round(rndRange(3, 5));
+  const tc = pick(TRUNK);
+  for (let y = 1; y <= th; y++) vox(s.x, s.y + y, s.z, tc);
+  if (palm) {
+    const r = 2;
+    for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) for (let dy = 0; dy <= 1; dy++) {
+      if (Math.abs(dx) + Math.abs(dz) <= r + 1 && (dx || dz || dy)) vox(s.x + dx, s.y + th + 1 + dy, s.z + dz, pick(LEAF));
+    }
+    if (rnd() < 0.5) vox(s.x, s.y + th, s.z, 0x8a5a2b); // coconut cluster
+  } else {
+    const r = Math.round(rndRange(2, 3.4));
+    for (let dx = -r - 1; dx <= r + 1; dx++) for (let dz = -r - 1; dz <= r + 1; dz++) for (let dy = 0; dy <= r; dy++) {
+      const d = Math.hypot(dx, dz * 1.1, (dy - r * 0.6) * 1.4);
+      if (d <= r + rndRange(-0.4, 0.5)) {
+        const c = rnd() < 0.04 ? pick(FRUIT) : pick(LEAF);
+        vox(s.x + dx, s.y + th + dy, s.z + dz, c);
+      }
+    }
+  }
+}
+
+/* hanging vines from tree canopies */
+for (const s of treeSpots) {
+  const n = Math.round(rndRange(1, 4));
+  for (let v = 0; v < n; v++) {
+    const vx = s.x + Math.round(rndRange(-3, 3));
+    const vz = s.z + Math.round(rndRange(-3, 3));
+    const top = s.y + Math.round(rndRange(3, 6));
+    const len = Math.round(rndRange(2, 6));
+    for (let y = top - len; y < top; y++) {
+      if (y > terrainHeight(vx, vz)) vox(vx, y, vz, rnd() < 0.25 ? 0x7ccf5e : 0x3f8f3a);
+    }
+    if (rnd() < 0.4) vox(vx, top - len, vz, 0xff7043); // flower tip
+  }
+}
+
+/* vines cascading down the pyramid faces */
+for (let v = 0; v < 60; v++) {
+  const side = (rnd() * 4) | 0;
+  const t = rndRange(-15, 15);
+  const half = Math.round(PYR_BASE - rnd() * 14);
+  let vx = PYR.x + t, vz = PYR.z + t, sx = side;
+  if (side === 0) vz = PYR.z + half; else if (side === 1) vz = PYR.z - half;
+  else if (side === 2) vx = PYR.x + half; else vx = PYR.x - half;
+  const topY = 2 + Math.round(rndRange(2, 12));
+  const len = Math.round(rndRange(2, topY));
+  for (let y = topY - len; y <= topY; y++) vox(vx, y, vz, rnd() < 0.3 ? 0x7ccf5e : 0x3f8f3a);
+}
+
+/* ------------------------------------------------------------------ */
+/* Ground cover: ferns, flowers, mushrooms, bushes                     */
+/* ------------------------------------------------------------------ */
+const FLOWER = [0xff6fa5, 0xffd23f, 0xff8c42, 0xc77dff, 0xff5252];
+for (let i = 0; i < 260; i++) {
+  const x = Math.round(rndRange(-HALF, HALF)), z = Math.round(rndRange(-HALF, HALF));
+  if (blocked(x, z)) continue;
+  const h = terrainHeight(x, z);
+  if (h < 0) continue;
+  const r = rnd();
+  if (r < 0.35) vox(x, h + 1, z, pick(GRASS));                      // fern tuft
+  else if (r < 0.75) vox(x, h + 1, z, pick(FLOWER));                // flower
+  else if (r < 0.88) vox(x, h + 1, z, 0xb0413e);                    // mushroom cap
+  else vox(x, h + 1, z, 0x356e2c);                                  // bush
+}
+
+/* stone ruins scattered around the plaza */
+for (let i = 0; i < 26; i++) {
+  const ang = rnd() * Math.PI * 2, rad = rndRange(18, 24);
+  const x = Math.round(PYR.x + Math.cos(ang) * rad);
+  const z = Math.round(PYR.z + Math.sin(ang) * rad);
+  if (x < -HALF || x > HALF || z < -HALF || z > HALF) continue;
+  const h = terrainHeight(x, z);
+  const bh = Math.round(rndRange(1, 3));
+  for (let y = 1; y <= bh; y++) vox(x, h + y, z, rnd() < 0.3 ? pick(MOSS) : pick(STONE));
+}
+
+/* jaguar guardians flanking the staircase */
+for (const sx of [PYR.x - 5, PYR.x + 5]) {
+  const gz = PYR.z + PYR_BASE + 3;
+  for (let y = 3; y <= 5; y++) { vox(sx, y, gz, 0x9ba0a8); }
+  vox(sx, 6, gz, 0x84878f);
+  vox(sx, 6, gz + 1, 0x2ee6c8);   // glowing eyes
+  vox(sx, 5, gz + 1, 0x8f9199);
+}
+
+/* ------------------------------------------------------------------ */
+/* Torches (posts + flames + flickering lights)                        */
+/* ------------------------------------------------------------------ */
+const torchLights = [];
+const flameMat = new THREE.MeshLambertMaterial({ color: 0xffa726, emissive: 0xff6d00, emissiveIntensity: 1.6 });
+const flames = [];
+const torchSpots = [
+  [PYR.x - 5, PYR.z + PYR_BASE - 2], [PYR.x + 5, PYR.z + PYR_BASE - 2],
+  [PYR.x - 9, PYR.z + PYR_BASE + 4], [PYR.x + 9, PYR.z + PYR_BASE + 4],
+  [CEN.x - CEN.r - 2, CEN.z - 3], [CEN.x - CEN.r - 2, CEN.z + 4],
+];
+const torchVox = [];
+torchSpots.forEach(([tx, tz], i) => {
+  const h = terrainHeight(tx, tz);
+  for (let y = 1; y <= 2; y++) torchVox.push({ x: tx, y: h + y, z: tz, c: 0x5d3f27 });
+  torchVox.push({ x: tx, y: h + 3, z: tz, c: 0x3a2a1a });
+  const f = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.9, 0.7), flameMat.clone());
+  f.position.set(tx, h + 3.9, tz);
+  scene.add(f);
+  flames.push(f);
+  if (i < 4) {
+    const L = new THREE.PointLight(0xff9d3c, 1.4, 18, 2);
+    L.position.set(tx, h + 4.4, tz);
+    scene.add(L);
+    torchLights.push(L);
+  }
+});
+buildInstanced(torchVox);
+
+/* shrine idol light */
+const idolLight = new THREE.PointLight(0x2ee6c8, 2.2, 26, 2);
+idolLight.position.set(PYR.x, tierTop + 2, PYR.z + 2);
+scene.add(idolLight);
+
+/* ------------------------------------------------------------------ */
+/* Fireflies                                                           */
+/* ------------------------------------------------------------------ */
+const FF = 90;
+const ffGeo = new THREE.BufferGeometry();
+const ffPos = new Float32Array(FF * 3);
+const ffBase = [];
+for (let i = 0; i < FF; i++) {
+  const x = rndRange(-HALF, HALF), y = rndRange(2, 12), z = rndRange(-HALF, HALF);
+  ffBase.push({ x, y, z, p: rnd() * Math.PI * 2, s: rndRange(0.4, 1.4) });
+  ffPos.set([x, y, z], i * 3);
+}
+ffGeo.setAttribute('position', new THREE.BufferAttribute(ffPos, 3));
+const ffMat = new THREE.PointsMaterial({ color: 0xd8ff7a, size: 0.55, transparent: true, opacity: 0.95, depthWrite: false });
+const fireflies = new THREE.Points(ffGeo, ffMat);
+scene.add(fireflies);
+
+/* ------------------------------------------------------------------ */
+/* Commit static voxels                                                */
+/* ------------------------------------------------------------------ */
+buildInstanced(voxels);
+
+/* ------------------------------------------------------------------ */
+/* Camera controls + auto orbit                                        */
+/* ------------------------------------------------------------------ */
+const cam = { angle: 0.95, radius: 62, height: 26, target: new THREE.Vector3(0, 7, 0), auto: true, dragging: false, px: 0, py: 0 };
+
+function updateCamera() {
+  camera.position.set(
+    cam.target.x + Math.cos(cam.angle) * cam.radius,
+    cam.height,
+    cam.target.z + Math.sin(cam.angle) * cam.radius
+  );
+  camera.lookAt(cam.target);
+}
+
+renderer.domElement.addEventListener('pointerdown', (e) => { cam.dragging = true; cam.auto = false; cam.px = e.clientX; cam.py = e.clientY; });
+window.addEventListener('pointerup', () => { cam.dragging = false; });
+window.addEventListener('pointermove', (e) => {
+  if (!cam.dragging) return;
+  cam.angle += (e.clientX - cam.px) * 0.006;
+  cam.height = Math.max(8, Math.min(80, cam.height + (e.clientY - cam.py) * 0.12));
+  cam.px = e.clientX; cam.py = e.clientY;
+});
+window.addEventListener('wheel', (e) => {
+  cam.radius = Math.max(30, Math.min(150, cam.radius + e.deltaY * 0.05));
+}, { passive: true });
+
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'h' || e.key === 'H') {
+    document.getElementById('hud').classList.toggle('hidden');
+    document.getElementById('badge').classList.toggle('hidden');
+  }
+});
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+/* ------------------------------------------------------------------ */
+/* Animation loop                                                      */
+/* ------------------------------------------------------------------ */
+const clock = new THREE.Clock();
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const t = clock.elapsedTime;
+
+  if (cam.auto) cam.angle += dt * 0.07;
+  updateCamera();
+
+  /* waterfall fall */
+  for (let i = 0; i < fallCount; i++) {
+    const p = fallList[i];
+    p.y -= p.v * dt;
+    if (p.y < FALL_BOT) { p.y = FALL_TOP; p.z = Math.round(rndRange(FALL_Z0, FALL_Z1)); }
+    dummy.position.set(p.x, p.y, p.z);
+    dummy.scale.setScalar(0.7 + 0.3 * Math.sin(p.y * 2));
+    dummy.updateMatrix();
+    fallMesh.setMatrixAt(i, dummy.matrix);
+  }
+  fallMesh.instanceMatrix.needsUpdate = true;
+
+  /* water shimmer */
+  water.position.y = -0.6 + Math.sin(t * 1.6) * 0.08;
+  waterMat.opacity = 0.76 + Math.sin(t * 2.1) * 0.08;
+  waterMat.emissiveIntensity = 0.8 + Math.sin(t * 1.3) * 0.25;
+
+  /* torch flicker */
+  torchLights.forEach((L, i) => {
+    L.intensity = 1.3 + Math.sin(t * 11 + i * 2.1) * 0.35 + Math.sin(t * 23 + i) * 0.2;
+  });
+  flames.forEach((f, i) => {
+    const s = 0.85 + Math.sin(t * 14 + i * 3.3) * 0.22;
+    f.scale.set(s, 1 + Math.sin(t * 17 + i) * 0.3, s);
+  });
+  flameMat.emissiveIntensity = 1.5 + Math.sin(t * 12) * 0.4;
+
+  /* idol pulse */
+  idolLight.intensity = 2.0 + Math.sin(t * 2.4) * 0.7;
+
+  /* fireflies drift */
+  const pos = ffGeo.attributes.position;
+  for (let i = 0; i < FF; i++) {
+    const b = ffBase[i];
+    pos.setXYZ(i,
+      b.x + Math.sin(t * b.s + b.p) * 1.6,
+      b.y + Math.sin(t * b.s * 1.3 + b.p * 2) * 0.8,
+      b.z + Math.cos(t * b.s * 0.8 + b.p) * 1.6);
+  }
+  pos.needsUpdate = true;
+  ffMat.opacity = 0.7 + Math.sin(t * 3) * 0.25;
+
+  renderer.render(scene, camera);
+}
+updateCamera();
+animate();
+</script>
+</body>
+</html>

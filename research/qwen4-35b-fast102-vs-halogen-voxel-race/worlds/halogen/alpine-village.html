@@ -1,0 +1,678 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Alpine Village · Dusk — Voxel World</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#0b0b1a;font-family:ui-monospace,Menlo,Consolas,monospace}
+  #c{display:block;width:100vw;height:100vh;touch-action:none}
+  #ui{position:fixed;left:14px;bottom:12px;color:#e8e2f0;font-size:12px;line-height:1.6;
+      text-shadow:0 1px 3px #000;user-select:none;pointer-events:none;transition:opacity .3s}
+  #ui b{color:#ffc46a;letter-spacing:1px}
+  #ui .k{display:inline-block;border:1px solid #8877aa;border-radius:4px;padding:0 5px;margin:0 2px;font-size:11px}
+  .hidden{opacity:0}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="ui">
+  <b>ALPINE VILLAGE</b> · dusk in the high valley<br>
+  <span class="k">drag</span> orbit &nbsp;<span class="k">scroll</span> zoom &nbsp;<span class="k">H</span> hide UI
+</div>
+<script>
+"use strict";
+/* ============================================================
+   ALPINE VILLAGE — self-contained voxel world (no external deps)
+   Custom instanced WebGL renderer: dusk sky, snowy peaks,
+   timber chalets with glowing windows, chimney smoke, frozen
+   river, arched stone bridge with a looping mountain train,
+   falling snow, lamp-lit paths.
+   ============================================================ */
+const canvas=document.getElementById('c');
+const ui=document.getElementById('ui');
+addEventListener('keydown',e=>{if(e.key==='h'||e.key==='H')ui.classList.toggle('hidden');});
+
+const gl=canvas.getContext('webgl2',{antialias:true})||canvas.getContext('webgl',{antialias:true});
+if(!gl){document.body.innerHTML='<p style="color:#fff;padding:2em">WebGL is not available.</p>';throw new Error('no webgl');}
+const isGL2=(typeof WebGL2RenderingContext!=='undefined')&&(gl instanceof WebGL2RenderingContext);
+let glDrawInst,glDivisor;
+if(isGL2){
+  glDrawInst=(m,count,type,off,pc)=>gl.drawElementsInstanced(m,count,type,off,pc);
+  glDivisor=(l,d)=>gl.vertexAttribDivisor(l,d);
+}else{
+  const ext=gl.getExtension('ANGLE_instanced_arrays');
+  if(!ext)throw new Error('instancing unavailable');
+  glDrawInst=(m,count,type,off,pc)=>ext.drawElementsInstancedANGLE(m,count,type,off,pc);
+  glDivisor=(l,d)=>ext.vertexAttribDivisorANGLE(l,d);
+}
+
+/* ---------- tiny mat4 helpers ---------- */
+function m4Persp(fov,asp,near,far){
+  const f=1/Math.tan(fov/2),nf=1/(near-far);
+  return new Float32Array([f/asp,0,0,0, 0,f,0,0, 0,0,(far+near)*nf,-1, 0,0,2*far*near*nf,0]);
+}
+function m4LookAt(e,c,u){
+  let zx=e[0]-c[0],zy=e[1]-c[1],zz=e[2]-c[2];
+  let l=Math.hypot(zx,zy,zz);zx/=l;zy/=l;zz/=l;
+  let xx=u[1]*zz-u[2]*zy,xy=u[2]*zx-u[0]*zz,xz=u[0]*zy-u[1]*zx;
+  l=Math.hypot(xx,xy,xz)||1;xx/=l;xy/=l;xz/=l;
+  const yx=zy*xz-zz*xy,yy=zz*xx-zx*xz,yz=zx*xy-zy*xx;
+  return new Float32Array([xx,yx,zx,0, xy,yy,zy,0, xz,yz,zz,0,
+    -(xx*e[0]+xy*e[1]+xz*e[2]),-(yx*e[0]+yy*e[1]+yz*e[2]),-(zx*e[0]+zy*e[1]+zz*e[2]),1]);
+}
+
+/* ---------- shaders ---------- */
+function makeProg(vs,fs){
+  const c=(t,s)=>{const sh=gl.createShader(t);gl.shaderSource(sh,s);gl.compileShader(sh);
+    if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(sh));return sh;};
+  const p=gl.createProgram();
+  gl.attachShader(p,c(gl.VERTEX_SHADER,vs));
+  gl.attachShader(p,c(gl.FRAGMENT_SHADER,fs));
+  gl.linkProgram(p);
+  if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));
+  return p;
+}
+const VOX_VS=`
+attribute vec3 aPos; attribute vec3 aNrm;
+attribute vec3 iOff; attribute vec3 iScl; attribute vec3 iCol; attribute float iEmi; attribute float iAlp;
+uniform mat4 uProj,uView;
+varying vec3 vNrm,vCol,vWorld; varying float vEmi,vAlp;
+void main(){
+  vec3 w=iOff+aPos*iScl;
+  vWorld=w; vNrm=aNrm; vCol=iCol; vEmi=iEmi; vAlp=iAlp;
+  gl_Position=uProj*uView*vec4(w,1.0);
+}`;
+const VOX_FS=`
+precision mediump float;
+varying vec3 vNrm,vCol,vWorld; varying float vEmi,vAlp;
+uniform vec3 uSunDir,uSunCol,uAmbCol,uFogCol,uCam;
+uniform float uFogDen,uTime;
+void main(){
+  vec3 n=normalize(vNrm);
+  float diff=max(dot(n,uSunDir),0.0);
+  vec3 col=vCol*(uAmbCol+uSunCol*diff);
+  if(vEmi>0.5){
+    float fl=0.92+0.08*sin(uTime*2.7+vWorld.x*3.1+vWorld.z*1.7);
+    col=vCol*1.25*fl+0.12;
+  }
+  float d=distance(vWorld,uCam);
+  float f=1.0-exp(-uFogDen*uFogDen*d*d);
+  col=mix(col,uFogCol,clamp(f,0.0,1.0));
+  gl_FragColor=vec4(col,vAlp);
+}`;
+const SKY_VS=`
+attribute vec2 aP; varying vec2 vNdc;
+void main(){vNdc=aP;gl_Position=vec4(aP,0.9999,1.0);}`;
+const SKY_FS=`
+precision mediump float;
+varying vec2 vNdc;
+uniform vec3 uFwd,uRight,uUp,uSunDir;
+uniform float uTanFov,uAspect;
+void main(){
+  vec3 dir=normalize(uFwd+uRight*vNdc.x*uTanFov*uAspect+uUp*vNdc.y*uTanFov);
+  float t=clamp(dir.y*0.5+0.5,0.0,1.0);
+  vec3 top=vec3(0.06,0.06,0.19);
+  vec3 mid=vec3(0.42,0.26,0.48);
+  vec3 hor=vec3(1.00,0.55,0.30);
+  vec3 col=mix(hor,mid,smoothstep(0.34,0.56,t));
+  col=mix(col,top,smoothstep(0.56,0.82,t));
+  float s=max(dot(dir,uSunDir),0.0);
+  col+=vec3(1.0,0.62,0.32)*pow(s,30.0)*0.9+vec3(1.0,0.72,0.45)*pow(s,5.0)*0.22;
+  gl_FragColor=vec4(col,1.0);
+}`;
+const voxProg=makeProg(VOX_VS,VOX_FS);
+const skyProg=makeProg(SKY_VS,SKY_FS);
+const VL={
+  aPos:gl.getAttribLocation(voxProg,'aPos'),aNrm:gl.getAttribLocation(voxProg,'aNrm'),
+  iOff:gl.getAttribLocation(voxProg,'iOff'),iScl:gl.getAttribLocation(voxProg,'iScl'),
+  iCol:gl.getAttribLocation(voxProg,'iCol'),iEmi:gl.getAttribLocation(voxProg,'iEmi'),
+  iAlp:gl.getAttribLocation(voxProg,'iAlp'),
+  uProj:gl.getUniformLocation(voxProg,'uProj'),uView:gl.getUniformLocation(voxProg,'uView'),
+  uSunDir:gl.getUniformLocation(voxProg,'uSunDir'),uSunCol:gl.getUniformLocation(voxProg,'uSunCol'),
+  uAmbCol:gl.getUniformLocation(voxProg,'uAmbCol'),uFogCol:gl.getUniformLocation(voxProg,'uFogCol'),
+  uCam:gl.getUniformLocation(voxProg,'uCam'),uFogDen:gl.getUniformLocation(voxProg,'uFogDen'),
+  uTime:gl.getUniformLocation(voxProg,'uTime')
+};
+const SL={
+  aP:gl.getAttribLocation(skyProg,'aP'),
+  uFwd:gl.getUniformLocation(skyProg,'uFwd'),uRight:gl.getUniformLocation(skyProg,'uRight'),
+  uUp:gl.getUniformLocation(skyProg,'uUp'),uSunDir:gl.getUniformLocation(skyProg,'uSunDir'),
+  uTanFov:gl.getUniformLocation(skyProg,'uTanFov'),uAspect:gl.getUniformLocation(skyProg,'uAspect')
+};
+
+/* ---------- cube geometry ---------- */
+const cubeV=new Float32Array([
+  1,0,0, 1,0,0,  1,1,0, 1,0,0,  1,1,1, 1,0,0,  1,0,1, 1,0,0,
+  0,0,0,-1,0,0,  0,1,0,-1,0,0,  0,1,1,-1,0,0,  0,0,1,-1,0,0,
+  0,1,0, 0,1,0,  1,1,0, 0,1,0,  1,1,1, 0,1,0,  0,1,1, 0,1,0,
+  0,0,0, 0,-1,0, 1,0,0, 0,-1,0,  1,0,1, 0,-1,0,  0,0,1, 0,-1,0,
+  0,0,1, 0,0,1,  1,0,1, 0,0,1,  1,1,1, 0,0,1,  0,1,1, 0,0,1,
+  0,0,0, 0,0,-1, 1,0,0, 0,0,-1, 1,1,0, 0,0,-1, 0,1,0, 0,0,-1
+]);
+const cubeI=new Uint16Array([0,1,2,0,2,3, 4,5,6,4,6,7, 8,9,10,8,10,11, 12,13,14,12,14,15, 16,17,18,16,18,19, 20,21,22,20,22,23]);
+const geoVBO=gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER,geoVBO);gl.bufferData(gl.ARRAY_BUFFER,cubeV,gl.STATIC_DRAW);
+const geoIBO=gl.createBuffer();
+gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,geoIBO);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,cubeI,gl.STATIC_DRAW);
+const skyVBO=gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER,skyVBO);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+
+/* ---------- scene construction ---------- */
+let seed=20261206;
+function rnd(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;}
+function rr(a,b){return a+(b-a)*rnd();}
+function sstep(a,b,x){const t=Math.min(1,Math.max(0,(x-a)/(b-a)));return t*t*(3-2*t);}
+function hex(h){return [((h>>16)&255)/255,((h>>8)&255)/255,(h&255)/255];}
+
+const vox=new Map(); // "x,y,z" -> [x,y,z,sx,sy,sz,r,g,b,emi]  (later writes replace)
+function V(x,y,z,sx,sy,sz,col,emi){
+  if(Array.isArray(sz)){emi=col;col=sz;sz=1;}
+  vox.set(x+','+y+','+z,[x,y,z,sx,sy,sz,col[0],col[1],col[2],emi||0]);
+}
+function paintGround(x,z,col){
+  const e=vox.get(x+',0,'+z);
+  if(e){e[6]=col[0];e[7]=col[1];e[8]=col[2];}
+}
+
+const HALF=38;
+function heightAt(x,z){
+  const ax=Math.abs(x+0.5),az=Math.abs(z+0.5);
+  const d=Math.max(ax,az);
+  let h=3+Math.sin(x*0.23)*Math.cos(z*0.19)*1.1+Math.sin((x+z)*0.11+2)*0.9;
+  const flat=1-sstep(22,30,d);
+  h=h*(1-flat)+3*flat;
+  const m=sstep(28,37,d);
+  const ridge=Math.abs(Math.sin(x*0.21+1.3)*Math.cos(z*0.17))*6+Math.abs(Math.sin((x-z)*0.11))*4;
+  h+=m*(9+ridge*1.1+7*sstep(31,38,d));
+  const ar=Math.abs(z+0.5);
+  const t=(1-sstep(3.5,5.5,ar))*(1-sstep(25,31,d));
+  h=h*(1-t)+1*t;
+  const cor=(1-sstep(2.5,4.5,Math.abs(x+0.5)))*sstep(7,9,Math.abs(z+0.5));
+  h=h*(1-cor)+3*cor;
+  return Math.max(1,Math.round(h));
+}
+
+/* terrain: one tall column per cell (sides stay solid on cliffs) */
+for(let x=-HALF;x<HALF;x++)for(let z=-HALF;z<HALF;z++){
+  const h=heightAt(x,z);
+  const ar=Math.abs(z+0.5);
+  let col;
+  if(ar<3.6&&h<=1){
+    const v=rr(-0.04,0.04);
+    col=(rnd()<0.06)?[0.42,0.62,0.82]:[0.52+v,0.76+v,0.95+v*0.5];
+  }else if(h>=12){
+    const n=Math.sin(x*0.55+z*0.83)+Math.sin(x*0.31-z*0.47);
+    const snowy=(n>-0.2||h>17);
+    const v=rr(-0.03,0.03);
+    col=snowy?[0.88+v,0.90+v,0.98]:[0.44+v,0.41+v,0.50+v];
+  }else{
+    const v=rr(-0.03,0.03);
+    col=[0.90+v,0.92+v,1.0];
+  }
+  V(x,0,z,1,h+1,col,0);
+}
+
+/* packed-snow paths: riverside roads + bridge approaches + village square */
+const pathC=[0.74,0.76,0.88],sqC=[0.71,0.73,0.86];
+for(let x=-26;x<=26;x++){
+  paintGround(x,6,pathC);paintGround(x,7,pathC);
+  paintGround(x,-6,pathC);paintGround(x,-7,pathC);
+}
+for(let z=8;z<=26;z++){paintGround(-1,z,pathC);paintGround(0,z,pathC);paintGround(1,z,pathC);}
+for(let z=-8;z>=-26;z--){paintGround(-1,z,pathC);paintGround(0,z,pathC);paintGround(1,z,pathC);}
+for(let x=0;x<=8;x++)for(let z=14;z<=22;z++)
+  if((x-4)*(x-4)+(z-18)*(z-18)<=17)paintGround(x,z,sqC);
+
+/* ---------- buildings ---------- */
+const emitters=[]; // chimney smoke sources {x,y,z}
+function building(cx,cz,w,d,rot,wallH,wallCol,roofCol,opts){
+  opts=opts||{};
+  const hw=(w-1)>>1,hd=(d-1)>>1;
+  const base=heightAt(cx,cz)+1;
+  const wallTop=base+1+wallH;
+  const T=(lx,lz)=>rot?[cx-lz,cz+lx]:[cx+lx,cz+lz];
+  const feat=new Map();
+  const put=(lx,y,lz,col,emi)=>feat.set(lx+','+y+','+lz,[col,emi||0]);
+  const doorC=hex(0x4a2f1d),winC=[1.0,0.72,0.35];
+  put(0,base+1,hd,doorC);put(0,base+2,hd,doorC);
+  const wx=Math.max(1,hw-1);
+  put(-wx,base+3,hd,winC,1);put(wx,base+3,hd,winC,1);
+  put(-wx,base+3,-hd,winC,1);put(wx,base+3,-hd,winC,1);
+  if(opts.sideWin!==false){
+    put(-hw,base+3,-1,winC,1);put(hw,base+3,1,winC,1);
+    put(-hw,base+3,1,winC,1);put(hw,base+3,-1,winC,1);
+  }
+  const chx=hw-1,chz=0,chimTop=wallTop+hd+3;
+  /* stone foundation */
+  for(let lx=-hw;lx<=hw;lx++)for(let lz=-hd;lz<=hd;lz++){
+    if(Math.abs(lx)!==hw&&Math.abs(lz)!==hd)continue;
+    const p=T(lx,lz);V(p[0],base,p[1],1,1,[0.45,0.43,0.50],0);
+  }
+  /* walls */
+  for(let y=base+1;y<wallTop;y++){
+    for(let lx=-hw;lx<=hw;lx++)for(let lz=-hd;lz<=hd;lz++){
+      if(Math.abs(lx)!==hw&&Math.abs(lz)!==hd)continue;
+      const p=T(lx,lz);
+      const f=feat.get(lx+','+y+','+lz);
+      if(f){V(p[0],y,p[1],1,1,f[0],f[1]);continue;}
+      const sh=(y%2)?1.0:0.86;
+      V(p[0],y,p[1],1,1,[wallCol[0]*sh,wallCol[1]*sh,wallCol[2]*sh],0);
+    }
+  }
+  /* gable roof (ridge along local x, snow on upper layers) */
+  for(let i=0;i<=hd+1;i++){
+    const y=wallTop+i,lo=-(hd+1)+i,hi=(hd+1)-i;
+    if(lo>hi)break;
+    for(let lx=-(hw+1);lx<=hw+1;lx++)for(let lz=lo;lz<=hi;lz++){
+      if(lx===chx&&lz===chz&&y<=chimTop)continue;
+      const p=T(lx,lz);
+      let col;
+      if(i>=hd)col=[0.93,0.95,1.0];
+      else if(Math.abs(lx)===hw)col=wallCol;
+      else col=roofCol;
+      V(p[0],y,p[1],1,1,col,0);
+    }
+  }
+  /* chimney */
+  const cp=T(chx,chz);
+  for(let y=wallTop+1;y<=chimTop;y++)V(cp[0],y,cp[1],1,1,[0.42,0.40,0.46],0);
+  V(cp[0]-0.2,chimTop+1,cp[1]-0.2,1.4,0.5,1.4,[0.35,0.33,0.40],0);
+  emitters.push({x:cp[0]+0.5,y:chimTop+1.8,z:cp[1]+0.5});
+  return{base,wallTop};
+}
+
+const chaletDefs=[
+  {x:5,  z:12, w:7,d:7,rot:0,wall:0x7a5230,roof:0x8a2a20},
+  {x:13, z:11, w:9,d:7,rot:0,wall:0xd9c39a,roof:0x3a3a48},
+  {x:9,  z:19, w:7,d:7,rot:1,wall:0x8a5a33,roof:0x5a3a22},
+  {x:19, z:18, w:7,d:7,rot:0,wall:0x9a3a28,roof:0x2f2f3a},
+  {x:-5, z:-12,w:7,d:7,rot:0,wall:0x6a4526,roof:0x7a231c},
+  {x:6,  z:-12,w:9,d:7,rot:1,wall:0xcfae7e,roof:0x44404f},
+  {x:-13,z:-12,w:7,d:9,rot:0,wall:0x7d5433,roof:0x8a2a20},
+  {x:14, z:-17,w:7,d:7,rot:1,wall:0x8f6a3d,roof:0x35524a},
+  {x:-5, z:-19,w:7,d:7,rot:0,wall:0x6e4a2a,roof:0x4a3524}
+];
+for(const c of chaletDefs)
+  building(c.x,c.z,c.w,c.d,c.rot,4,hex(c.wall),hex(c.roof),{});
+
+/* church with bell tower + glowing cross */
+(function(){
+  const cx=-11,cz=13;
+  building(cx,cz,7,9,0,6,hex(0xe0d6bc),hex(0x3a3a4c),{sideWin:true});
+  const base=heightAt(cx,cz)+1;
+  const tx=-11,tz=19;
+  for(let y=base;y<base+10;y++){
+    for(let x=-2;x<=2;x++)for(let z=-2;z<=2;z++){
+      if(Math.max(Math.abs(x),Math.abs(z))!==2)continue;
+      let col=[0.85,0.80,0.68];
+      if(y>=base+7&&y<=base+8&&((Math.abs(x)===2&&z===0)||(Math.abs(z)===2&&x===0)))
+        col=[1.0,0.78,0.40]; // belfry glow
+      V(tx+x,y,tz+z,1,1,col,y>=base+7&&y<=base+8?1:0);
+    }
+  }
+  const st=[[2,0],[1,1],[0,2]];
+  for(const [r,dy] of st){
+    const y=base+10+dy;
+    for(let x=-r;x<=r;x++)for(let z=-r;z<=r;z++){
+      const col=(dy===0)?[0.20,0.32,0.26]:[0.93,0.95,1.0];
+      V(tx+x,y,tz+z,1,1,col,0);
+    }
+  }
+  const gold=[1.0,0.85,0.40];
+  V(tx,base+13,tz,0.4,1.6,0.4,gold,1);
+  V(tx-0.8,base+14,tz,1.6,0.4,0.4,gold,1);
+})();
+
+/* ---------- arched stone bridge + track ---------- */
+function deckY(z){const t=z/10;return 4+Math.round(2*(1-t*t));}
+function trainBaseY(z){return Math.abs(z)<=10?deckY(z)+1:5;}
+(function(){
+  const stone=[0.50,0.48,0.55],wood=[0.30,0.22,0.16];
+  for(let z=-10;z<=10;z++){
+    const dy=deckY(z);
+    for(let x=-2;x<=2;x++){
+      const a=Math.sqrt(Math.max(0,1-(z/5)*(z/5)));
+      const archTop=2+Math.round(2.6*a);
+      for(let y=2;y<=dy;y++){
+        if(Math.abs(z)<5&&y<archTop)continue;
+        const v=rr(-0.04,0.04);
+        V(x,y,z,1,1,[stone[0]+v,stone[1]+v,stone[2]+v],0);
+      }
+    }
+    if(Math.abs(z)<=9){
+      V(-2,dy+1,z,1,1,wood,0);V(2,dy+1,z,1,1,wood,0);
+    }
+  }
+  const bed=[0.35,0.33,0.38],rail=[0.55,0.57,0.62];
+  for(let s=-26;s<=26;s++){
+    if(Math.abs(s)<=10)continue;
+    V(-1,4,s,1,1,bed,0);V(0,4,s,1,1,bed,0);V(1,4,s,1,1,bed,0);
+    V(-2,4,s,1,1,rail,0);V(2,4,s,1,1,rail,0);
+  }
+})();
+
+/* ---------- snow-laden pines ---------- */
+const keepOut=[[-11,13,8],[5,12,5],[13,11,6],[9,19,5],[19,18,5],[-5,-12,5],[6,-12,6],[-13,-12,6],[14,-17,5],[-5,-19,5],[-11,19,5],[4,18,5]];
+function treeOK(x,z){
+  const ar=Math.abs(z+0.5);
+  if(ar<7)return false;
+  if(Math.abs(z-6.5)<1.6||Math.abs(z+6.5)<1.6)return false;
+  if(Math.abs(x)<2.6&&Math.abs(z)>7)return false;
+  for(const k of keepOut){const dx=x-k[0],dz=z-k[1];if(dx*dx+dz*dz<k[2]*k[2])return false;}
+  return true;
+}
+function tree(x,z,r0){
+  const g=heightAt(x,z)+1;
+  V(x,g,z,1,2,[0.33,0.22,0.13],0);
+  const rings=r0>=2?[[2,0],[2,1],[1,2],[1,3],[0,4]]:[[1,0],[1,1],[0,2]];
+  const greens=[[0.10,0.28,0.16],[0.12,0.32,0.18],[0.09,0.26,0.15]];
+  let gi=0;
+  for(const [r,dy] of rings){
+    const yy=g+2+dy,col=greens[gi++%3];
+    for(let dx=-r;dx<=r;dx++)for(let dz=-r;dz<=r;dz++){
+      V(x+dx,yy,z+dz,1,1,[col[0]+rr(-0.02,0.02),col[1]+rr(-0.02,0.02),col[2]+rr(-0.02,0.02)],0);
+    }
+    if(r>0)for(let dx=-r;dx<=r;dx++)for(let dz=-r;dz<=r;dz++){
+      if(Math.max(Math.abs(dx),Math.abs(dz))===r&&rnd()<0.45)
+        V(x+dx,yy+1,z+dz,1,0.4,1,[0.93,0.95,1.0],0);
+    }
+  }
+}
+let placed=0,tries=0;
+while(placed<64&&tries<900){
+  tries++;
+  const x=Math.floor(rr(-34,34)),z=Math.floor(rr(-34,34));
+  const d=Math.max(Math.abs(x+0.5),Math.abs(z+0.5));
+  if(d<7||d>34)continue;
+  if(!treeOK(x,z))continue;
+  tree(x,z,rnd()<0.6?2:1);
+  placed++;
+}
+/* a few framed pines close to the village */
+tree(-17,9,2);tree(18,8,1);tree(-19,-16,2);tree(21,-8,1);tree(-8,22,2);tree(12,23,1);
+
+/* ---------- village square: well, stalls, snowman, lamps, fences ---------- */
+(function(){
+  const wx=4,wz=18,g=4;
+  for(let x=-1;x<=1;x++)for(let z=-1;z<=1;z++){
+    if(Math.abs(x)===1||Math.abs(z)===1)V(wx+x,g,wz+z,1,1,[0.48,0.46,0.52],0);
+  }
+  V(wx-1,g+1,wz,0.4,2.4,0.4,[0.35,0.24,0.15],0);
+  V(wx+1,g+1,wz,0.4,2.4,0.4,[0.35,0.24,0.15],0);
+  V(wx-1.4,g+3.4,wz-0.7,2.8,0.4,1.4,[0.50,0.20,0.16],0);
+})();
+function stall(x,z,stripe){
+  const g=4;
+  for(const [dx,dz] of [[-1,-1],[1,-1],[-1,1],[1,1]])V(x+dx,g,z+dz,0.4,2.4,0.4,[0.38,0.26,0.16],0);
+  V(x-1.4,g+1.4,z-1.4,2.8,0.5,2.8,[0.45,0.32,0.20],0);
+  for(let i=-2;i<=2;i++){
+    const col=(i%2===0)?stripe:[0.95,0.93,0.90];
+    V(x+i*0.6-0.3,g+2.6,z-1.7,0.6,0.3,3.4,col,0);
+  }
+}
+stall(-2,21,hex(0xc23b2e));
+stall(-3,15,hex(0x2e6dc2));
+(function(){
+  const g=4;
+  V(-3,g,-3+14,1,1,[1,1,1],0);
+  V(-3,g+1,11,0.7,0.7,0.7,[1,1,1],0);
+  V(-3,g+1.8,11,0.45,0.45,0.45,[1,1,1],0);
+  V(-3.15,g+1.9,10.7,0.15,0.15,0.15,[0.1,0.1,0.12],0);
+  V(-2.85,g+1.9,10.7,0.15,0.15,0.15,[0.1,0.1,0.12],0);
+  V(-3,g+1.75,10.55,0.2,0.2,0.5,[0.95,0.5,0.15],0);
+  V(-3.4,g+1.35,11,0.9,0.25,0.9,[0.80,0.20,0.18],0);
+})();
+function lamp(x,z){
+  const g=4;
+  V(x,g,z,0.35,3,0.35,[0.18,0.16,0.20],0);
+  V(x-0.3,g+3,z-0.3,0.95,0.9,0.95,[1.0,0.75,0.35],1);
+  V(x-0.45,g+3.9,z-0.45,1.25,0.35,1.25,[0.18,0.16,0.20],0);
+}
+lamp(4,8);lamp(-4,8);lamp(12,-8);lamp(-8,-8);lamp(14,16);lamp(-17,8);
+function fence(x1,z1,x2,z2){
+  const n=Math.max(Math.abs(x2-x1),Math.abs(z2-z1));
+  for(let i=0;i<=n;i++){
+    const x=x1+Math.sign(x2-x1)*Math.min(i,Math.abs(x2-x1));
+    const z=z1+Math.sign(z2-z1)*Math.min(i,Math.abs(z2-z1));
+    const g=heightAt(x,z)+1;
+    V(x,g,z,0.3,1.6,0.3,[0.38,0.27,0.17],0);
+    if(i<n)V(x+0.5,g+1.1,z+0.5,1.0,0.25,1.0,[0.42,0.30,0.19],0);
+  }
+}
+fence(2,15,2,17);fence(19,10,21,10);fence(-9,-15,-9,-17);fence(8,-21,10,-21);
+function firewood(x,z){
+  const g=4;
+  const cols=[hex(0x6a4526),hex(0x8a5a33),hex(0x5a3a20)];
+  for(let i=0;i<3;i++)for(let j=0;j<2;j++)
+    V(x+i*0.5,g+j*0.5,z,0.45,0.45,1.6,cols[(i+j)%3],0);
+}
+firewood(9,15);firewood(-4,10);firewood(10,-13);
+
+/* ---------- flatten static voxels into GPU buffer ---------- */
+const staticArr=new Float32Array(vox.size*11);
+{
+  let i=0;
+  for(const v of vox.values()){
+    staticArr[i++]=v[0];staticArr[i++]=v[1];staticArr[i++]=v[2];
+    staticArr[i++]=v[3];staticArr[i++]=v[4];staticArr[i++]=v[5];
+    staticArr[i++]=v[6];staticArr[i++]=v[7];staticArr[i++]=v[8];
+    staticArr[i++]=v[9];staticArr[i++]=1;
+  }
+}
+const staticBuf=gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER,staticBuf);
+gl.bufferData(gl.ARRAY_BUFFER,staticArr,gl.STATIC_DRAW);
+const staticCount=vox.size;
+
+const dynBuf=gl.createBuffer();
+let dynCount=0;
+
+function bindVoxAttribs(instBuf){
+  gl.bindBuffer(gl.ARRAY_BUFFER,geoVBO);
+  gl.enableVertexAttribArray(VL.aPos);
+  gl.vertexAttribPointer(VL.aPos,3,gl.FLOAT,false,24,0);
+  gl.enableVertexAttribArray(VL.aNrm);
+  gl.vertexAttribPointer(VL.aNrm,3,gl.FLOAT,false,24,12);
+  glDivisor(VL.aPos,0);glDivisor(VL.aNrm,0);
+  const F=44;
+  gl.bindBuffer(gl.ARRAY_BUFFER,instBuf);
+  gl.enableVertexAttribArray(VL.iOff);
+  gl.vertexAttribPointer(VL.iOff,3,gl.FLOAT,false,F,0);
+  gl.enableVertexAttribArray(VL.iScl);
+  gl.vertexAttribPointer(VL.iScl,3,gl.FLOAT,false,F,12);
+  gl.enableVertexAttribArray(VL.iCol);
+  gl.vertexAttribPointer(VL.iCol,3,gl.FLOAT,false,F,24);
+  gl.enableVertexAttribArray(VL.iEmi);
+  gl.vertexAttribPointer(VL.iEmi,1,gl.FLOAT,false,F,36);
+  gl.enableVertexAttribArray(VL.iAlp);
+  gl.vertexAttribPointer(VL.iAlp,1,gl.FLOAT,false,F,40);
+  glDivisor(VL.iOff,1);glDivisor(VL.iScl,1);glDivisor(VL.iCol,1);
+  glDivisor(VL.iEmi,1);glDivisor(VL.iAlp,1);
+}
+
+/* ---------- lighting / atmosphere ---------- */
+const SUN_DIR=(()=>{const v=[-0.55,0.30,-0.42];const l=Math.hypot(v[0],v[1],v[2]);return [v[0]/l,v[1]/l,v[2]/l];})();
+const SUN_COL=[0.95,0.52,0.30];
+const AMB_COL=[0.38,0.40,0.56];
+const FOG_COL=[0.72,0.47,0.44];
+const FOG_DEN=0.0095;
+
+gl.useProgram(voxProg);
+gl.uniform3fv(VL.uSunDir,SUN_DIR);
+gl.uniform3fv(VL.uSunCol,SUN_COL);
+gl.uniform3fv(VL.uAmbCol,AMB_COL);
+gl.uniform3fv(VL.uFogCol,FOG_COL);
+gl.uniform1f(VL.uFogDen,FOG_DEN);
+
+/* ---------- camera ---------- */
+const target=[0,6,0];
+let theta=1.95,phi=0.62,radius=60;
+let dragging=false,lastX=0,lastY=0;
+canvas.addEventListener('pointerdown',e=>{dragging=true;lastX=e.clientX;lastY=e.clientY;canvas.setPointerCapture(e.pointerId);});
+canvas.addEventListener('pointermove',e=>{
+  if(!dragging)return;
+  theta+=(e.clientX-lastX)*0.006;
+  phi=Math.min(1.35,Math.max(0.08,phi+(e.clientY-lastY)*0.005));
+  lastX=e.clientX;lastY=e.clientY;
+});
+addEventListener('pointerup',()=>{dragging=false;});
+canvas.addEventListener('wheel',e=>{
+  e.preventDefault();
+  radius=Math.min(110,Math.max(18,radius*(1+Math.sign(e.deltaY)*0.08)));
+},{passive:false});
+
+/* ---------- dynamic content: train, smoke, snow ---------- */
+function pushBox(arr,x,y,z,sx,sy,sz,col,emi,alp){
+  arr.push(x,y,z,sx,sy,sz,col[0],col[1],col[2],emi||0,alp===undefined?1:alp);
+}
+function buildTrain(arr,s){
+  const bz=trainBaseY(s);
+  const red=[0.55,0.13,0.12],blk=[0.13,0.13,0.15],warm=[1.0,0.75,0.35];
+  for(let lz=0;lz<=4;lz++)pushBox(arr,-1,bz,s+lz,3,0.5,1,blk,0);
+  for(let lz=2;lz<=4;lz++)for(let ly=1;ly<=2;ly++)pushBox(arr,-1,bz+ly*0.9,s+lz,3,0.9,1,blk,0);
+  for(let lz=0;lz<=1;lz++)for(let ly=1;ly<=3;ly++)pushBox(arr,-1,bz+ly*0.9,s+lz,3,0.9,1,red,0);
+  pushBox(arr,-1.05,bz+1.9,s+0.2,0.15,0.7,0.7,warm,1);
+  pushBox(arr,1.95,bz+1.9,s+0.2,0.15,0.7,0.7,warm,1);
+  pushBox(arr,-0.7,bz+1.9,s-0.05,1.4,0.7,0.15,warm,1);
+  pushBox(arr,-0.35,bz+1.6,s+4.0,0.7,0.7,0.2,[1.0,0.9,0.5],1);
+  pushBox(arr,-0.3,bz+2.7,s+3.2,0.6,1.0,0.6,[0.2,0.2,0.22],0);
+  pushBox(arr,-1,bz-0.2,s+4.4,3,0.7,0.5,[0.35,0.30,0.25],0);
+  const carCols=[[0.20,0.45,0.25],[0.75,0.60,0.20]];
+  for(let c=0;c<2;c++){
+    const z0=s-4-c*4,col=carCols[c];
+    for(let lz=0;lz<=2;lz++){
+      pushBox(arr,-1,bz,z0+lz,3,0.5,1,blk,0);
+      for(let ly=1;ly<=2;ly++)pushBox(arr,-1,bz+ly*0.9,z0+lz,3,0.9,1,col,0);
+      pushBox(arr,-1.05,bz+1.9,z0+lz+0.15,0.15,0.6,0.7,warm,1);
+      pushBox(arr,1.95,bz+1.9,z0+lz+0.15,0.15,0.6,0.7,warm,1);
+    }
+    pushBox(arr,-1.1,bz+2.7,z0-0.1,3.2,0.35,3.2,[0.22,0.22,0.26],0);
+  }
+  return{x:0.5,y:bz+3.9,z:s+3.5};
+}
+const smokeParts=[];
+for(const e of emitters)for(let i=0;i<7;i++)
+  smokeParts.push({e,ph:rnd(),sp:rr(0.5,0.9),dx:rr(-0.4,0.4),dz:rr(-0.4,0.4)});
+const trainSmoke=[];
+for(let i=0;i<9;i++)trainSmoke.push({ph:rnd(),sp:rr(0.7,1.1),dx:rr(-0.3,0.3),dz:rr(-0.3,0.3)});
+const flakes=[];
+for(let i=0;i<380;i++)flakes.push({
+  x:rr(-40,40),y:rr(0,34),z:rr(-40,40),
+  sp:rr(1.6,3.6),sw:rr(0.5,1.6),ph:rr(0,6.28),s:rr(0.10,0.22)
+});
+
+/* ---------- resize ---------- */
+let W=0,H=0;
+function resize(){
+  const dpr=Math.min(devicePixelRatio||1,2);
+  W=Math.max(1,Math.floor(innerWidth*dpr));H=Math.max(1,Math.floor(innerHeight*dpr));
+  if(canvas.width!==W||canvas.height!==H){canvas.width=W;canvas.height=H;}
+}
+addEventListener('resize',resize);
+resize();
+
+/* ---------- render loop ---------- */
+gl.enable(gl.DEPTH_TEST);
+gl.disable(gl.CULL_FACE);
+const FOV=50*Math.PI/180;
+let tPrev=performance.now(),trainS=-20;
+
+function frame(now){
+  const dt=Math.min(0.05,(now-tPrev)/1000);tPrev=now;
+  const t=now/1000;
+  if(!dragging)theta+=dt*0.055;
+  resize();
+  gl.viewport(0,0,W,H);
+  gl.clearColor(FOG_COL[0],FOG_COL[1],FOG_COL[2],1);
+  gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+
+  const eye=[
+    target[0]+radius*Math.cos(phi)*Math.sin(theta),
+    target[1]+radius*Math.sin(phi),
+    target[2]+radius*Math.cos(phi)*Math.cos(theta)
+  ];
+  const proj=m4Persp(FOV,W/H,0.5,300);
+  const view=m4LookAt(eye,target,[0,1,0]);
+
+  /* sky */
+  gl.disable(gl.DEPTH_TEST);
+  gl.useProgram(skyProg);
+  let fwd=[target[0]-eye[0],target[1]-eye[1],target[2]-eye[2]];
+  {const l=Math.hypot(fwd[0],fwd[1],fwd[2]);fwd=[fwd[0]/l,fwd[1]/l,fwd[2]/l];}
+  let right=[-fwd[2],0,fwd[0]];
+  {const l=Math.hypot(right[0],right[1],right[2])||1;right=[right[0]/l,right[1]/l,right[2]/l];}
+  const up=[
+    right[1]*fwd[2]-right[2]*fwd[1],
+    right[2]*fwd[0]-right[0]*fwd[2],
+    right[0]*fwd[1]-right[1]*fwd[0]
+  ];
+  gl.uniform3fv(SL.uFwd,fwd);
+  gl.uniform3fv(SL.uRight,right);
+  gl.uniform3fv(SL.uUp,up);
+  gl.uniform3fv(SL.uSunDir,SUN_DIR);
+  gl.uniform1f(SL.uTanFov,Math.tan(FOV/2));
+  gl.uniform1f(SL.uAspect,W/H);
+  gl.bindBuffer(gl.ARRAY_BUFFER,skyVBO);
+  gl.enableVertexAttribArray(SL.aP);
+  gl.vertexAttribPointer(SL.aP,2,gl.FLOAT,false,0,0);
+  glDivisor(SL.aP,0);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  gl.enable(gl.DEPTH_TEST);
+
+  /* voxels */
+  gl.useProgram(voxProg);
+  gl.uniformMatrix4fv(VL.uProj,false,proj);
+  gl.uniformMatrix4fv(VL.uView,false,view);
+  gl.uniform3fv(VL.uCam,eye);
+  gl.uniform1f(VL.uTime,t);
+  gl.disable(gl.BLEND);
+  gl.depthMask(true);
+
+  bindVoxAttribs(staticBuf);
+  glDrawInst(gl.TRIANGLES,36,gl.UNSIGNED_SHORT,0,staticCount);
+
+  /* dynamic: train (opaque) + smoke/snow (blended) */
+  trainS+=dt*4.2;
+  if(trainS>20)trainS-=40;
+  const arr=[];
+  const stackTip=buildTrain(arr,trainS);
+  for(const p of trainSmoke){
+    const life=(t*p.sp+p.ph)%1;
+    const y=stackTip.y+life*4.5;
+    const s=0.35+life*1.1;
+    const a=(1-life)*0.5;
+    arr.push(stackTip.x+p.dx*life*2.2,y,stackTip.z+p.dz*life*2.2,s,s,s,0.82,0.80,0.84,0,a);
+  }
+  for(const p of smokeParts){
+    const life=(t*p.sp+p.ph)%1;
+    const y=p.e.y+life*3.6;
+    const s=0.3+life*0.9;
+    const a=(1-life)*0.45;
+    arr.push(p.e.x+p.dx*life*1.8,y,p.e.z+p.dz*life*1.8,s,s,s,0.85,0.83,0.87,0,a);
+  }
+  for(const f of flakes){
+    f.y-=f.sp*dt;
+    if(f.y<0){f.y=34;f.x=rr(-40,40);f.z=rr(-40,40);}
+    const x=f.x+Math.sin(t*f.sw+f.ph)*0.8;
+    arr.push(x,f.y,f.z,f.s,f.s,f.s,1,1,1,0,0.85);
+  }
+  const dynArr=new Float32Array(arr);
+  dynCount=arr.length/11;
+  gl.bindBuffer(gl.ARRAY_BUFFER,dynBuf);
+  gl.bufferData(gl.ARRAY_BUFFER,dynArr,gl.DYNAMIC_DRAW);
+  bindVoxAttribs(dynBuf);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+  gl.depthMask(false);
+  glDrawInst(gl.TRIANGLES,36,gl.UNSIGNED_SHORT,0,dynCount);
+  gl.depthMask(true);
+  gl.disable(gl.BLEND);
+
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

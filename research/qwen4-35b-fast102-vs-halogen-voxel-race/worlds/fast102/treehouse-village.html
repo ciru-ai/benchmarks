@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Treehouse Village — Voxel World</title>
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #0b1220; height: 100%; }
+  #hud {
+    position: fixed; top: 14px; left: 16px; z-index: 10;
+    font-family: "Segoe UI", system-ui, sans-serif; color: #f3e9d2;
+    text-shadow: 0 2px 6px rgba(0,0,0,.7); pointer-events: none; user-select: none;
+  }
+  #hud h1 { margin: 0; font-size: 20px; letter-spacing: .06em; }
+  #hud p { margin: 4px 0 0; font-size: 12px; opacity: .85; }
+  #ui { position: fixed; bottom: 14px; left: 16px; z-index: 10; display: flex; gap: 8px;
+        font-family: "Segoe UI", system-ui, sans-serif; }
+  #ui button {
+    background: rgba(20,28,40,.75); color: #f3e9d2; border: 1px solid rgba(243,233,210,.35);
+    border-radius: 8px; padding: 6px 12px; font-size: 12px; cursor: pointer;
+  }
+  #ui button:hover { background: rgba(48,62,84,.85); }
+  body.nogui #hud, body.nogui #ui { display: none; }
+</style>
+</head>
+<body>
+<div id="hud">
+  <h1>TREEHOUSE VILLAGE</h1>
+  <p id="stats">enchanted forest · giant trees · rope bridges · glowing mushrooms</p>
+  <p>drag: orbit &nbsp;·&nbsp; scroll: zoom &nbsp;·&nbsp; right-drag: pan &nbsp;·&nbsp; H: hide UI</p>
+</div>
+<div id="ui">
+  <button id="orbitBtn">⏸ pause orbit</button>
+  <button id="hideBtn">hide UI (H)</button>
+</div>
+
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+               "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// ---------------------------------------------------------------- renderer
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const BG = 0x101a2e;
+scene.background = new THREE.Color(BG);
+scene.fog = new THREE.Fog(BG, 70, 190);
+
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 500);
+camera.position.set(68, 46, 74);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 14, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 0.55;
+controls.maxPolarAngle = Math.PI * 0.49;
+controls.minDistance = 15;
+controls.maxDistance = 160;
+
+// ---------------------------------------------------------------- lighting (dusk)
+const hemi = new THREE.HemisphereLight(0x8a7bbf, 0x2a3a24, 0.85);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xffb46b, 1.35);
+sun.position.set(-45, 55, -25);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -70; sun.shadow.camera.right = 70;
+sun.shadow.camera.top = 70; sun.shadow.camera.bottom = -70;
+sun.shadow.camera.far = 200;
+scene.add(sun);
+const fill = new THREE.DirectionalLight(0x5a78c8, 0.45);
+fill.position.set(40, 30, 50);
+scene.add(fill);
+
+// ---------------------------------------------------------------- voxel buckets
+const solid = [];   // {x,y,z,c:THREE.Color}
+const glow = [];    // emissive voxels {x,y,z,c}
+const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+
+function C(hex, jitter = 0.06) {
+  const col = new THREE.Color(hex);
+  const j = 1 + (Math.random() * 2 - 1) * jitter;
+  col.multiplyScalar(j);
+  return col;
+}
+function V(list, x, y, z, c) { list.push({ x, y, z, c }); }
+
+// ---------------------------------------------------------------- terrain + stream
+const SIZE = 56, HALF = SIZE / 2;
+const streamX = z => 7 * Math.sin(z * 0.09) + 3 * Math.sin(z * 0.03 + 1);
+const groundH = (x, z) =>
+  Math.max(1, Math.round(4 + 2.0 * Math.sin(x * 0.14) * Math.cos(z * 0.11) +
+                          1.6 * Math.sin((x + z) * 0.07 + 2.1) +
+                          1.1 * Math.sin(x * 0.31 + z * 0.23)));
+
+const grassPal = [0x4f9e3c, 0x5cb04a, 0x46913a, 0x66bb52];
+const waterY = {};
+for (let x = -HALF; x < HALF; x++) {
+  for (let z = -HALF; z < HALF; z++) {
+    let h = groundH(x, z);
+    const d = Math.abs(x - streamX(z));
+    if (d < 2.6) {                      // carve the stream bed
+      h -= 3;
+      V(solid, x, h, z, C(0x3a3f52, 0.1));            // bed rock
+      for (let y = h + 1; y <= h + 2; y++) {          // water body + surface at h+2
+        V(glow, x, y, z, waterC(x, z, y));
+      }
+      waterY[x + ',' + z] = h + 2;
+    } else {
+      for (let y = 0; y <= h; y++) {
+        let c;
+        if (y === h) c = C(grassPal[(Math.abs(x * 7 + z * 13)) % grassPal.length]);
+        else if (y >= h - 2) c = C(0x6b4a2e);
+        else c = C(0x55565e);
+        V(solid, x, y, z, c);
+      }
+      waterY[x + ',' + z] = h;
+    }
+  }
+}
+function waterC(x, z, y) {
+  const sparkle = Math.sin(x * 1.7 + z * 0.9) > 0.55;
+  return sparkle ? C(0x9fe4ff, 0.04) : C(0x2e9bd6, 0.05);
+}
+
+// ---------------------------------------------------------------- giant trees
+const TRUNK = [0x6e4a2b, 0x5e3f24, 0x7c5533];
+const LEAF_PALS = [
+  [0x2f7d32, 0x3d9440, 0x54a94f],
+  [0x2a6e4f, 0x35845f, 0x489a6d],
+  [0x7d9b2f, 0x8fae3a, 0xa3c04a],
+  [0xb0522f, 0xc4663a, 0x3d9440], // autumn mix
+];
+const trees = [
+  { x: -20, z: -12, H: 26, r: 4.4, leaf: 0 },
+  { x:  18, z: -18, H: 22, r: 3.8, leaf: 1 },
+  { x: -16, z:  14, H: 24, r: 4.0, leaf: 2 },
+  { x:  20, z:  10, H: 21, r: 3.6, leaf: 0 },
+  { x:  -2, z: -24, H: 28, r: 4.8, leaf: 1 },
+  { x:   4, z:  22, H: 23, r: 3.9, leaf: 3 },
+];
+
+function buildTree(t) {
+  const baseY = waterY[Math.round(t.x) + ',' + Math.round(t.z)] ?? 4;
+  // gnarled trunk with wandering axis
+  let ox = t.x, oz = t.z;
+  const leanX = (Math.random() - 0.5) * 0.25, leanZ = (Math.random() - 0.5) * 0.25;
+  for (let y = baseY; y < baseY + t.H; y++) {
+    const f = (y - baseY) / t.H;
+    let r = Math.max(1, t.r * (1 - f * 0.72) + Math.sin(y * 0.9) * 0.6 + (f > 0.75 ? 1.2 : 0));
+    ox += leanX; oz += leanZ;
+    const ri = Math.ceil(r);
+    for (let dx = -ri; dx <= ri; dx++) for (let dz = -ri; dz <= ri; dz++) {
+      const dd = Math.hypot(dx, dz);
+      if (dd <= r + Math.sin(y * 1.7 + Math.atan2(dz, dx) * 3) * 0.55) {
+        V(solid, Math.round(ox) + dx, y, Math.round(oz) + dz, C(TRUNK[(dx * 3 + dz * 5 + y) % 3 < 0 ? 0 : (Math.abs(dx + dz + y)) % 3], 0.1));
+      }
+    }
+  }
+  // root flares
+  for (let i = 0; i < 7; i++) {
+    const a = Math.random() * Math.PI * 2, L = t.r + 1.5 + Math.random() * 2;
+    for (let s = 0; s < L; s++) {
+      const rx = Math.round(t.x + Math.cos(a) * (t.r * 0.4 + s));
+      const rz = Math.round(t.z + Math.sin(a) * (t.r * 0.4 + s));
+      V(solid, rx, baseY + (s < L * 0.5 ? 1 : 0), rz, C(0x5e3f24, 0.12));
+    }
+  }
+  // canopy blobs
+  const pal = LEAF_PALS[t.leaf];
+  const topY = baseY + t.H;
+  const blobs = 3 + Math.floor(Math.random() * 3);
+  for (let b = 0; b < blobs; b++) {
+    const bx = Math.round(ox + (Math.random() - 0.5) * t.r * 3);
+    const bz = Math.round(oz + (Math.random() - 0.5) * t.r * 3);
+    const by = topY + Math.floor(Math.random() * 4) - 1;
+    const br = 3.5 + Math.random() * 3;
+    const ri = Math.ceil(br);
+    for (let dx = -ri; dx <= ri; dx++) for (let dy = -ri; dy <= ri; dy++) for (let dz = -ri; dz <= ri; dz++) {
+      const dd = Math.hypot(dx, dy * 1.3, dz);
+      if (dd <= br && Math.random() > 0.22) {
+        V(solid, bx + dx, by + dy, bz + dz, C(pal[(Math.abs(dx * 7 + dy * 3 + dz * 5)) % pal.length], 0.12));
+      }
+    }
+  }
+  return { cx: Math.round(ox), cz: Math.round(oz), baseY, topY, tree: t };
+}
+const treeInfo = trees.map(buildTree);
+
+// ---------------------------------------------------------------- huts
+function addHut(T, wallHex, roofHex) {
+  const W = 7, D = 7;
+  const py = T.topY - 8;                       // platform level inside the canopy
+  const cos = Math.cos(0.35), sin = Math.sin(0.35); // slight rotation for variety
+  const rot = (ox, oz) => [Math.round(ox * cos - oz * sin), Math.round(ox * sin + oz * cos)];
+  // platform
+  for (let ox = -5; ox <= 5; ox++) for (let oz = -5; oz <= 5; oz++) {
+    if (Math.hypot(ox, oz) <= 5.4) {
+      const [wx, wz] = rot(ox, oz);
+      V(solid, T.cx + wx, py, T.cz + wz, C(0x8a5a33, 0.09));
+    }
+  }
+  // walls
+  for (let h = 1; h <= 4; h++) {
+    for (let ox = -3; ox <= 3; ox++) for (let oz = -3; oz <= 3; oz++) {
+      const edge = Math.abs(ox) === 3 || Math.abs(oz) === 3;
+      if (!edge) continue;
+      const [wx, wz] = rot(ox, oz);
+      if (oz === 3 && ox === 0 && (h === 1 || h === 2)) continue;              // doorway
+      if ((oz === 3 && Math.abs(ox) === 2 && h >= 2 && h <= 3) ||
+          (ox === 3 && oz === 0 && h >= 2 && h <= 3)) {                        // windows
+        V(glow, T.cx + wx, py + h, T.cz + wz, C(0xffc85e, 0.04));
+        continue;
+      }
+      V(solid, T.cx + wx, py + h, T.cz + wz, C(h % 2 ? wallHex : 0x8a5a33, 0.08));
+    }
+  }
+  // gabled roof
+  for (let ox = -4; ox <= 4; ox++) for (let oz = -4; oz <= 4; oz++) {
+    const hR = 4 + (4 - Math.abs(ox));
+    if (hR > 4 && Math.abs(ox) + 0 <= 4) {
+      for (let h = 5; h <= hR; h++) {
+        if (Math.abs(ox) === 4 - (h - 5)) continue;
+        const [wx, wz] = rot(ox, oz);
+        V(solid, T.cx + wx, py + h, T.cz + wz, C(roofHex, 0.09));
+      }
+    }
+  }
+  // ridge + chimney
+  for (let oz = -4; oz <= 4; oz++) { const [wx, wz] = rot(0, oz); V(solid, T.cx + wx, py + 8, T.cz + wz, C(0x3c2a1a, 0.08)); }
+  const [chx, chz] = rot(2, -1);
+  V(solid, T.cx + chx, py + 8, T.cz + chz, C(0x6e6e76, 0.08));
+  V(solid, T.cx + chx, py + 9, T.cz + chz, C(0x6e6e76, 0.08));
+  V(glow, T.cx + chx, py + 10, T.cz + chz, C(0xff5a2a, 0.06));
+  return { px: T.cx, py, pz: T.cz, chimney: [T.cx + chx, py + 10, T.cz + chz] };
+}
+
+const hutPalettes = [
+  [0xa8433a, 0xd97742], [0x2e6e8e, 0x3f8fae], [0x7a4b8e, 0x9c62b5],
+  [0x3e7d46, 0x5a9e5f], [0xa8433a, 0xc9b037], [0x2e6e8e, 0x4fae9c],
+];
+const huts = treeInfo.map((T, i) => addHut(T, hutPalettes[i][0], hutPalettes[i][1]));
+
+// ---------------------------------------------------------------- rope bridges (dynamic, swaying)
+const bridges = [];
+const pairs = [[0, 4], [4, 1], [1, 5], [5, 3], [3, 2], [2, 0]];
+const bridgeVox = [];
+for (const [a, b] of pairs) {
+  const A = huts[a], B = huts[b];
+  const dir = new THREE.Vector3(B.px - A.px, 0, B.pz - A.pz);
+  const len = dir.length(); dir.normalize();
+  const start = new THREE.Vector3(A.px + dir.x * 5, A.py + 1, A.pz + dir.z * 5);
+  const end = new THREE.Vector3(B.px - dir.x * 5, B.py + 1, B.pz - dir.z * 5);
+  const steps = Math.round(len);
+  const sag = len * 0.09;
+  const perp = new THREE.Vector3(-dir.z, 0, dir.x);
+  for (let s = 0; s <= steps; s++) {
+    const f = s / steps;
+    const p = start.clone().lerp(end, f);
+    p.y -= Math.sin(f * Math.PI) * sag;
+    // plank
+    bridgeVox.push({ x: p.x, y: p.y, z: p.z, c: C(0x9a6a3a, 0.1) });
+    // rope rails
+    if (s % 3 === 0) {
+      for (const side of [-1, 1]) {
+        bridgeVox.push({ x: p.x + perp.x * 1.2 * side, y: p.y + 0.9, z: p.z + perp.z * 1.2 * side, c: C(0x6a4a28, 0.1) });
+        bridgeVox.push({ x: p.x + perp.x * 1.2 * side, y: p.y + 1.9, z: p.z + perp.z * 1.2 * side, c: C(0x8a6238, 0.1) });
+      }
+    }
+  }
+  bridges.push({ start, end, sag });
+}
+
+// ---------------------------------------------------------------- lanterns (dynamic)
+const lanternVox = [];
+const lanternLights = [];
+for (const br of bridges) {
+  for (const p of [br.start, br.end]) {
+    lanternVox.push({ x: p.x, y: p.y + 3.4, z: p.z, c: C(0xffb347, 0.03) });
+    lanternLights.push([p.x, p.y + 3.4, p.z]);
+  }
+}
+for (const T of treeInfo) {
+  const n = 2 + Math.floor(Math.random() * 2);
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, rr = T.tree.r + 2 + Math.random() * 3;
+    lanternVox.push({
+      x: T.cx + Math.cos(a) * rr, y: T.topY - 3 - Math.random() * 4,
+      z: T.cz + Math.sin(a) * rr, c: C(0xff9a3c, 0.05),
+    });
+  }
+}
+// a few lantern lights for real illumination
+lanternLights.slice(0, 3).forEach(p => {
+  const L = new THREE.PointLight(0xff9a3c, 22, 26, 2);
+  L.position.set(p[0], p[1], p[2]);
+  scene.add(L);
+});
+
+// ---------------------------------------------------------------- glowing mushrooms
+const mushVoxA = [], mushVoxB = [];
+function mushroomCluster(cx, cz, list) {
+  const gy = waterY[Math.round(cx) + ',' + Math.round(cz)] ?? 4;
+  const n = 3 + Math.floor(Math.random() * 4);
+  for (let i = 0; i < n; i++) {
+    const mx = cx + Math.round((Math.random() - 0.5) * 4), mz = cz + Math.round((Math.random() - 0.5) * 4);
+    const my = (waterY[Math.round(mx) + ',' + Math.round(mz)] ?? gy) + 1;
+    const stemH = 1 + Math.floor(Math.random() * 2);
+    for (let s = 0; s < stemH; s++) V(solid, mx, my + s, mz, C(0xd8d0c0, 0.08));
+    const capC = list === mushVoxA ? 0x35e0d8 : 0xff5ea8;
+    V(list, mx, my + stemH, mz, C(capC, 0.05));
+    if (Math.random() > 0.5) V(list, mx + 1, my + stemH, mz, C(capC, 0.05));
+    if (Math.random() > 0.5) V(list, mx, my + stemH, mz + 1, C(capC, 0.05));
+  }
+}
+// mushrooms along the stream banks and tree bases
+for (let i = 0; i < 26; i++) {
+  const z = -HALF + Math.random() * SIZE;
+  const side = Math.random() > 0.5 ? 1 : -1;
+  mushroomCluster(Math.round(streamX(z) + side * (4 + Math.random() * 3)), Math.round(z), i % 2 ? mushVoxA : mushVoxB);
+}
+for (const T of treeInfo) mushroomCluster(T.cx + 6, T.cz - 5, Math.random() > 0.5 ? mushVoxA : mushVoxB);
+const mushLight1 = new THREE.PointLight(0x35e0d8, 14, 18, 2); mushLight1.position.set(streamX(0) + 5, 7, 0); scene.add(mushLight1);
+const mushLight2 = new THREE.PointLight(0xff5ea8, 14, 18, 2); mushLight2.position.set(streamX(-18) - 5, 7, -18); scene.add(mushLight2);
+
+// ---------------------------------------------------------------- background forest
+for (let i = 0; i < 14; i++) {
+  const a = Math.random() * Math.PI * 2, rr = 34 + Math.random() * 20;
+  const bx = Math.round(Math.cos(a) * rr), bz = Math.round(Math.sin(a) * rr);
+  if (Math.abs(bx) >= HALF - 2 || Math.abs(bz) >= HALF - 2) continue;
+  const by = waterY[bx + ',' + bz] ?? 4;
+  const H = 10 + Math.floor(Math.random() * 12);
+  for (let y = 0; y < H; y++) V(solid, bx, by + y, bz, C(0x5e3f24, 0.1));
+  const pal = LEAF_PALS[i % LEAF_PALS.length];
+  const br = 3 + Math.random() * 2.5, ri = Math.ceil(br);
+  for (let dx = -ri; dx <= ri; dx++) for (let dy = -ri; dy <= ri; dy++) for (let dz = -ri; dz <= ri; dz++) {
+    if (Math.hypot(dx, dy * 1.2, dz) <= br && Math.random() > 0.25)
+      V(solid, bx + dx, by + H + dy - 1, bz + dz, C(pal[Math.abs(dx + dy + dz) % pal.length], 0.12));
+  }
+}
+
+// ---------------------------------------------------------------- build instanced meshes
+function makeInstanced(list, material, shadows = false) {
+  const mesh = new THREE.InstancedMesh(boxGeo, material, list.length);
+  const m = new THREE.Matrix4();
+  list.forEach((v, i) => {
+    m.setPosition(v.x, v.y, v.z);
+    mesh.setMatrixAt(i, m);
+    mesh.setColorAt(i, v.c);
+  });
+  mesh.castShadow = shadows; mesh.receiveShadow = shadows;
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  scene.add(mesh);
+  return mesh;
+}
+const solidMat = new THREE.MeshLambertMaterial();
+const glowMat = new THREE.MeshBasicMaterial();
+const totalVoxels = solid.length + glow.length + bridgeVox.length + lanternVox.length + mushVoxA.length + mushVoxB.length;
+makeInstanced(solid, solidMat, true);
+makeInstanced(glow, glowMat, false);
+const bridgeMesh = makeInstanced(bridgeVox, solidMat, true);
+const lanternMesh = makeInstanced(lanternVox, glowMat, false);
+const mushMatA = new THREE.MeshBasicMaterial(), mushMatB = new THREE.MeshBasicMaterial();
+makeInstanced(mushVoxA, mushMatA, false);
+makeInstanced(mushVoxB, mushMatB, false);
+
+// base positions for dynamic sway
+const bridgeBase = bridgeVox.map(v => new THREE.Vector3(v.x, v.y, v.z));
+const lanternBase = lanternVox.map((v, i) => new THREE.Vector3(v.x, v.y, v.z).clone());
+const bridgeMatrix = new THREE.Matrix4();
+
+// ---------------------------------------------------------------- fireflies
+const FLY_N = 130;
+const flyGeo = new THREE.BufferGeometry();
+const flyPos = new Float32Array(FLY_N * 3);
+const flySeed = new Float32Array(FLY_N * 2);
+for (let i = 0; i < FLY_N; i++) {
+  flyPos[i * 3] = (Math.random() - 0.5) * 70;
+  flyPos[i * 3 + 1] = 5 + Math.random() * 30;
+  flyPos[i * 3 + 2] = (Math.random() - 0.5) * 70;
+  flySeed[i * 2] = Math.random() * Math.PI * 2;
+  flySeed[i * 2 + 1] = 0.4 + Math.random() * 0.8;
+}
+flyGeo.setAttribute('position', new THREE.BufferAttribute(flyPos, 3));
+const flyMat = new THREE.PointsMaterial({ color: 0xffe27a, size: 0.55, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });
+scene.add(new THREE.Points(flyGeo, flyMat));
+
+// stars
+const starGeo = new THREE.BufferGeometry();
+const starPos = new Float32Array(400 * 3);
+for (let i = 0; i < 400; i++) {
+  const a = Math.random() * Math.PI * 2, r = 160 + Math.random() * 60, y = 40 + Math.random() * 140;
+  starPos[i * 3] = Math.cos(a) * r; starPos[i * 3 + 1] = y; starPos[i * 3 + 2] = Math.sin(a) * r;
+}
+starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xcfd8ff, size: 0.9, transparent: true, opacity: 0.8, fog: false })));
+
+// smoke puffs from chimneys
+const smokePuffs = [];
+for (const hut of huts) {
+  for (let i = 0; i < 4; i++) {
+    const m = new THREE.Mesh(boxGeo, new THREE.MeshLambertMaterial({ color: 0x9aa0ac, transparent: true, opacity: 0.55 }));
+    m.scale.setScalar(0.7);
+    m.position.set(hut.chimney[0], hut.chimney[1], hut.chimney[2]);
+    m.userData = { base: hut.chimney, t: i / 4 };
+    scene.add(m);
+    smokePuffs.push(m);
+  }
+}
+
+// ---------------------------------------------------------------- HUD stats
+const kb = Math.round(document.documentElement.outerHTML.length / 1024);
+document.getElementById('stats').textContent =
+  `${totalVoxels.toLocaleString()} voxels · enchanted forest village · ${kb} KB single file`;
+
+// ---------------------------------------------------------------- UI
+function toggleUI() { document.body.classList.toggle('nogui'); }
+document.getElementById('hideBtn').addEventListener('click', toggleUI);
+window.addEventListener('keydown', e => { if (e.key.toLowerCase() === 'h') toggleUI(); });
+const orbitBtn = document.getElementById('orbitBtn');
+orbitBtn.addEventListener('click', () => {
+  controls.autoRotate = !controls.autoRotate;
+  orbitBtn.textContent = controls.autoRotate ? '⏸ pause orbit' : '▶ resume orbit';
+});
+
+// ---------------------------------------------------------------- animate
+const clock = new THREE.Clock();
+const waterBase = new THREE.Color(0x2e9bd6), waterHi = new THREE.Color(0x7fd4ff);
+const mushA = new THREE.Color(0x35e0d8), mushB = new THREE.Color(0xff5ea8);
+
+function animate() {
+  requestAnimationFrame(animate);
+  const t = clock.getElapsedTime();
+
+  // swaying rope bridges
+  for (let i = 0; i < bridgeBase.length; i++) {
+    const b = bridgeBase[i];
+    const sway = Math.sin(t * 1.6 + b.x * 0.35 + b.z * 0.35) * 0.12;
+    bridgeMatrix.setPosition(b.x, b.y + sway, b.z);
+    bridgeMesh.setMatrixAt(i, bridgeMatrix);
+  }
+  bridgeMesh.instanceMatrix.needsUpdate = true;
+
+  // swaying lanterns
+  for (let i = 0; i < lanternBase.length; i++) {
+    const b = lanternBase[i];
+    const sway = Math.sin(t * 1.1 + i * 1.7);
+    bridgeMatrix.setPosition(b.x + sway * 0.35, b.y + Math.sin(t * 0.9 + i) * 0.15, b.z + Math.cos(t * 1.3 + i) * 0.2);
+    lanternMesh.setMatrixAt(i, bridgeMatrix);
+  }
+  lanternMesh.instanceMatrix.needsUpdate = true;
+
+  // water shimmer + mushroom pulse
+  glowMat.color.copy(waterBase).lerp(waterHi, 0.5 + 0.5 * Math.sin(t * 2.2));
+  mushMatA.color.setScalar(0.75 + 0.25 * Math.sin(t * 2.8));
+  mushMatB.color.setScalar(0.75 + 0.25 * Math.sin(t * 2.8 + Math.PI));
+  mushLight1.intensity = 12 + 5 * Math.sin(t * 2.8);
+  mushLight2.intensity = 12 + 5 * Math.sin(t * 2.8 + Math.PI);
+
+  // fireflies
+  const p = flyGeo.attributes.position.array;
+  for (let i = 0; i < FLY_N; i++) {
+    p[i * 3 + 1] += Math.sin(t * flySeed[i * 2 + 1] + flySeed[i * 2]) * 0.015;
+    p[i * 3] += Math.cos(t * 0.5 + flySeed[i * 2]) * 0.01;
+  }
+  flyGeo.attributes.position.needsUpdate = true;
+  flyMat.opacity = 0.65 + 0.3 * Math.sin(t * 3);
+
+  // smoke
+  for (const s of smokePuffs) {
+    s.userData.t += 0.004;
+    if (s.userData.t > 1) s.userData.t -= 1;
+    const ft = s.userData.t;
+    s.position.set(
+      s.userData.base[0] + Math.sin(ft * 6 + s.userData.base[2]) * ft * 2,
+      s.userData.base[1] + ft * 7,
+      s.userData.base[2] + Math.cos(ft * 5) * ft * 1.5);
+    s.scale.setScalar(0.5 + ft * 1.4);
+    s.material.opacity = 0.55 * (1 - ft);
+  }
+
+  controls.update();
+  renderer.render(scene, camera);
+}
+animate();
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>

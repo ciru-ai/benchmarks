@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mediterranean Cliffside Harbor — Voxel World</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#0d1b2a}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:grab}
+#c:active{cursor:grabbing}
+.ui{position:fixed;z-index:5;color:#fff;font-family:ui-sans-serif,system-ui,"Segoe UI",Roboto,sans-serif;text-shadow:0 1px 4px rgba(0,0,0,.55);user-select:none;pointer-events:none;transition:opacity .3s}
+#title{top:16px;left:20px}
+#title h1{margin:0;font-size:20px;font-weight:700;letter-spacing:.4px}
+#title p{margin:4px 0 0;font-size:12px;opacity:.85}
+#hint{bottom:14px;left:20px;font-size:12px;opacity:.8}
+.ui.hidden{opacity:0}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="ui" id="title"><h1>Mediterranean Cliffside Harbor</h1><p>drag&ensp;·&ensp;orbit&ensp;|&ensp;scroll&ensp;·&ensp;zoom&ensp;|&ensp;H&ensp;·&ensp;hide UI&ensp;|&ensp;O&ensp;·&ensp;auto-orbit</p></div>
+<div class="ui" id="hint">8-World Voxel Art Benchmark · lane 2</div>
+<script>
+"use strict";
+/* ================= boot ================= */
+const canvas=document.getElementById('c');
+const gl=canvas.getContext('webgl2',{antialias:true});
+if(!gl){document.body.innerHTML='<p style="color:#fff;font-family:sans-serif;padding:2em">WebGL2 is required to view this scene.</p>';throw new Error('no webgl2');}
+
+/* ================= tiny math ================= */
+function m4Persp(fov,asp,near,far){const f=1/Math.tan(fov/2),nf=1/(near-far);
+return new Float32Array([f/asp,0,0,0, 0,f,0,0, 0,0,(far+near)*nf,-1, 0,0,2*far*near*nf,0]);}
+function m4LookAt(e,c,u){
+const z0=e[0]-c[0],z1=e[1]-c[1],z2=e[2]-c[2];
+let l=1/Math.hypot(z0,z1,z2);const zx=z0*l,zy=z1*l,zz=z2*l;
+let x0=u[1]*zz-u[2]*zy,x1=u[2]*zx-u[0]*zz,x2=u[0]*zy-u[1]*zx;
+l=Math.hypot(x0,x1,x2);if(l<1e-8){x0=1;x1=0;x2=0}else{l=1/l;x0*=l;x1*=l;x2*=l}
+const y0=zy*x2-zz*x1,y1=zz*x0-zx*x2,y2=zx*x1-zy*x0;
+return new Float32Array([x0,y0,zx,0, x1,y1,zy,0, x2,y2,zz,0,
+-(x0*e[0]+x1*e[1]+x2*e[2]),-(y0*e[0]+y1*e[1]+y2*e[2]),-(zx*e[0]+zy*e[1]+zz*e[2]),1]);}
+function m4Mul(a,b){const o=new Float32Array(16);
+for(let c=0;c<4;c++)for(let r=0;r<4;r++){let s=0;for(let k=0;k<4;k++)s+=a[k*4+r]*b[c*4+k];o[c*4+r]=s;}return o;}
+function m4T(x,y,z){const m=new Float32Array(16);m[0]=m[5]=m[10]=m[15]=1;m[12]=x;m[13]=y;m[14]=z;return m;}
+function m4RY(a){const m=new Float32Array(16),s=Math.sin(a),c=Math.cos(a);m[0]=c;m[2]=-s;m[8]=s;m[10]=c;m[5]=m[15]=1;return m;}
+function m4RZ(a){const m=new Float32Array(16),s=Math.sin(a),c=Math.cos(a);m[0]=c;m[1]=s;m[4]=-s;m[5]=c;m[10]=m[15]=1;return m;}
+function v3norm(v){const l=Math.hypot(v[0],v[1],v[2])||1;return[v[0]/l,v[1]/l,v[2]/l];}
+
+/* ================= shaders ================= */
+const SKY_VS=`#version 300 es
+in vec2 aP;out vec2 vNdc;
+void main(){vNdc=aP;gl_Position=vec4(aP,0.9999,1.);}`;
+const SKY_FS=`#version 300 es
+precision highp float;
+in vec2 vNdc;out vec4 o;
+uniform vec3 uF,uR,uU,uSun;uniform float uTan,uAsp;
+void main(){
+vec3 rd=normalize(uF+uR*(vNdc.x*uTan*uAsp)+uU*(vNdc.y*uTan));
+float t=clamp(rd.y*0.5+0.5,0.,1.);
+vec3 zen=vec3(0.16,0.40,0.72),hor=vec3(0.78,0.86,0.90);
+vec3 col=mix(hor,zen,pow(t,0.55));
+col=mix(col,vec3(0.93,0.83,0.68),pow(1.-abs(rd.y),6.)*0.35);
+float s=max(dot(rd,uSun),0.);
+col+=vec3(1.,0.92,0.75)*pow(s,180.)*1.2+vec3(1.,0.85,0.6)*pow(s,10.)*0.18;
+o=vec4(col,1.);}`;
+
+const VOX_VS=`#version 300 es
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNrm;
+layout(location=2) in vec3 aOff;
+layout(location=3) in vec3 aCol;
+uniform mat4 uProj,uView,uModel;
+out vec3 vCol;out vec3 vNrm;out vec3 vW;
+void main(){
+vec4 w=uModel*vec4(aPos+aOff,1.);
+vW=w.xyz;vNrm=mat3(uModel)*aNrm;vCol=aCol;
+gl_Position=uProj*uView*w;}`;
+const VOX_FS=`#version 300 es
+precision highp float;
+in vec3 vCol;in vec3 vNrm;in vec3 vW;
+uniform vec3 uSun,uCam,uFog;
+uniform float uFogNear,uFogFar,uEmissive;
+out vec4 o;
+void main(){
+vec3 n=normalize(vNrm);
+float diff=max(dot(n,uSun),0.);
+vec3 amb=mix(vec3(0.36,0.34,0.33),vec3(0.52,0.58,0.68),n.y*0.5+0.5);
+vec3 col=vCol*(amb*0.75+diff*vec3(1.0,0.95,0.85)*0.95);
+col=mix(col,vCol*1.35+0.15,uEmissive);
+float d=length(vW-uCam);
+float fog=smoothstep(uFogNear,uFogFar,d);
+o=vec4(mix(col,uFog,fog),1.);}`;
+
+const WATER_VS=`#version 300 es
+in vec2 aXZ;
+uniform mat4 uProj,uView;
+uniform float uTime;
+out vec3 vW;out vec3 vN;
+float waveH(vec2 p,float t){
+return sin(p.x*0.30+t*1.5)*0.14
++sin(p.y*0.24-t*1.1)*0.12
++sin((p.x+p.y)*0.16+t*0.7)*0.10;}
+void main(){
+vec2 p=aXZ;
+float h=waveH(p,uTime);
+float e=0.45;
+float hx=waveH(p+vec2(e,0.),uTime);
+float hz=waveH(p+vec2(0.,e),uTime);
+vN=normalize(vec3(h-hx,e,h-hz));
+vW=vec3(p.x,h,p.y);
+gl_Position=uProj*uView*vec4(vW,1.);}`;
+const WATER_FS=`#version 300 es
+precision highp float;
+in vec3 vW;in vec3 vN;out vec4 o;
+uniform vec3 uSun,uCam;
+void main(){
+vec3 n=normalize(vN);
+vec3 V=normalize(uCam-vW);
+vec3 deep=vec3(0.0,0.26,0.38),shallow=vec3(0.05,0.62,0.60);
+float h=clamp(vW.y*2.2+0.5,0.,1.);
+vec3 col=mix(deep,shallow,h*0.7+0.15);
+float diff=max(dot(n,uSun),0.);
+col*=0.75+0.35*diff;
+vec3 R=reflect(-uSun,n);
+float spec=pow(max(dot(R,V),0.),90.);
+col+=vec3(1.,0.95,0.8)*spec*0.6;
+float fr=pow(1.-max(dot(n,V),0.),3.);
+col=mix(col,vec3(0.65,0.78,0.85),fr*0.25);
+float foam=smoothstep(0.24,0.34,vW.y);
+col=mix(col,vec3(0.95,0.98,1.0),foam*0.4);
+float d=length(uCam-vW);
+float fog=smoothstep(70.,170.,d);
+o=vec4(mix(col,vec3(0.78,0.86,0.90),fog),1.);}`;
+
+const BEAM_VS=`#version 300 es
+in vec3 aP;in float aD;
+uniform mat4 uVP,uM;
+out float vD;
+void main(){vD=aD;gl_Position=uVP*uM*vec4(aP,1.);}`;
+const BEAM_FS=`#version 300 es
+precision highp float;
+in float vD;out vec4 o;
+uniform vec3 uC;
+void main(){float a=(1.-vD)*0.30;o=vec4(uC*a,a);}`;
+
+function makeProg(vs,fs){
+const c=(t,s)=>{const sh=gl.createShader(t);gl.shaderSource(sh,s);gl.compileShader(sh);
+if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(sh));return sh;};
+const p=gl.createProgram();gl.attachShader(p,c(gl.VERTEX_SHADER,vs));gl.attachShader(p,c(gl.FRAGMENT_SHADER,fs));gl.linkProgram(p);
+if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));
+return p;}
+const skyProg=makeProg(SKY_VS,SKY_FS);
+const voxProg=makeProg(VOX_VS,VOX_FS);
+const waterProg=makeProg(WATER_VS,WATER_FS);
+const beamProg=makeProg(BEAM_VS,BEAM_FS);
+
+/* ================= voxel world data ================= */
+// static world voxels: Map "x,y,z" -> [r,g,b]
+const world=new Map();
+function put(x,y,z,c){world.set(x+','+y+','+z,c);}
+function has(x,y,z){return world.has(x+','+y+','+z);}
+function fill(x0,y0,z0,x1,y1,z1,c){
+for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++)for(let z=z0;z<=z1;z++)put(x,y,z,c);}
+function shell(x0,y0,z0,x1,y1,z1,c){
+for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++)for(let z=z0;z<=z1;z++){
+const edge=x===x0||x===x1||y===y0||y===y1||z===z0||z===z1;
+if(edge)put(x,y,z,c);}}
+
+// deterministic pseudo-random
+let _s=1234567;
+function rnd(){_s=(_s*16807)%2147483647;return (_s-1)/2147483646;}
+function pick(a){return a[Math.floor(rnd()*a.length)];}
+
+const C={
+rock:[0.55,0.48,0.42],rockD:[0.44,0.38,0.33],rockL:[0.66,0.59,0.50],
+sand:[0.87,0.78,0.58],grass:[0.45,0.62,0.30],grassD:[0.34,0.50,0.24],
+stone:[0.72,0.68,0.60],stoneD:[0.58,0.54,0.47],
+terracotta:[0.78,0.38,0.26],terracottaD:[0.62,0.28,0.20],
+white:[0.94,0.92,0.86],cream:[0.93,0.87,0.72],
+pastels:[[0.95,0.75,0.72],[0.96,0.85,0.62],[0.72,0.85,0.78],[0.78,0.80,0.92],[0.96,0.80,0.62],[0.88,0.74,0.86],[0.70,0.86,0.86],[0.97,0.88,0.78]],
+shutter:[0.20,0.45,0.55],shutter2:[0.55,0.25,0.20],
+door:[0.42,0.26,0.15],window:[0.15,0.22,0.30],
+wood:[0.52,0.36,0.22],woodD:[0.38,0.26,0.16],
+red:[0.80,0.20,0.18],blue:[0.15,0.35,0.70],yellow:[0.95,0.80,0.25],
+leaf:[0.25,0.48,0.22],leafL:[0.38,0.60,0.28],
+foam:[0.92,0.97,0.98],lamp:[1.0,0.85,0.45],
+};
+function jitter(c,amt){const j=(rnd()-0.5)*2*amt;return[c[0]+j,c[1]+j,c[2]+j];}
+
+/* ---- cube geometry (36 verts, pos+normal) ---- */
+function buildCube(){
+const P=[],N=[];
+const faces=[
+[[1,0,0],[[1,0,0],[1,1,0],[1,1,1],[1,0,1]]],
+[[-1,0,0],[[0,0,1],[0,1,1],[0,1,0],[0,0,0]]],
+[[0,1,0],[[0,1,1],[1,1,1],[1,1,0],[0,1,0]]],
+[[0,-1,0],[[0,0,0],[1,0,0],[1,0,1],[0,0,1]]],
+[[0,0,1],[[0,0,1],[1,0,1],[1,1,1],[0,1,1]]],
+[[0,0,-1],[[1,0,0],[0,0,0],[0,1,0],[1,1,0]]],
+];
+for(const[n,qs]of faces){
+const[a,b,c,d]=qs;
+for(const v of[a,b,c,a,c,d]){P.push(v[0]-0.5,v[1]-0.5,v[2]-0.5);N.push(n[0],n[1],n[2]);}}
+return{pos:new Float32Array(P),nrm:new Float32Array(N)};}
+const cube=buildCube();
+
+/* ---- instance buffer builder ---- */
+function makeInstances(list){
+// list: [{x,y,z,c}] -> interleaved off(3)+col(3)
+const data=new Float32Array(list.length*6);
+for(let i=0;i<list.length;i++){
+const v=list[i];
+data[i*6]=v.x;data[i*6+1]=v.y;data[i*6+2]=v.z;
+data[i*6+3]=v.c[0];data[i*6+4]=v.c[1];data[i*6+5]=v.c[2];}
+return data;}
+
+function makeVao(instanceData,emissive){
+const vao=gl.createVertexArray();
+gl.bindVertexArray(vao);
+const pb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,pb);
+gl.bufferData(gl.ARRAY_BUFFER,cube.pos,gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);
+const nb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,nb);
+gl.bufferData(gl.ARRAY_BUFFER,cube.nrm,gl.STATIC_DRAW);
+gl.enableVertexAttribArray(1);gl.vertexAttribPointer(1,3,gl.FLOAT,false,0,0);
+const ib=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,ib);
+gl.bufferData(gl.ARRAY_BUFFER,instanceData,gl.STATIC_DRAW);
+gl.enableVertexAttribArray(2);gl.vertexAttribPointer(2,3,gl.FLOAT,false,24,0);gl.vertexAttribDivisor(2,1);
+gl.enableVertexAttribArray(3);gl.vertexAttribPointer(3,3,gl.FLOAT,false,24,12);gl.vertexAttribDivisor(3,1);
+gl.bindVertexArray(null);
+return{vao,count:instanceData.length/6,emissive:emissive?1:0};}
+
+/* ================= scene construction ================= */
+const SEA=0; // water level y
+
+/* ---- cliff & headland terrain ---- */
+function buildTerrain(){
+// main cliff plateau (town sits on top), sloping down to the sea at +x
+for(let x=-34;x<=10;x++){
+for(let z=-26;z<=18;z++){
+// height field: plateau ~10 near x=-34..-14, drops to sea by x=8
+let h;
+const t=(x+34)/44; // 0..1 across
+h=Math.round(11*(1-t*t*1.15));
+// ridge variation
+h+=Math.round(1.6*Math.sin(z*0.35)+1.2*Math.sin(x*0.5+z*0.2));
+// harbor inlet carved at front-right
+if(x>-2&&z>2&&z<14)h=Math.min(h,1);
+if(x>4&&z>0)h=Math.min(h,0);
+h=Math.max(0,Math.min(13,h));
+if(h<=0)continue;
+for(let y=0;y<=h;y++){
+let c;
+if(y===h){c=(h>7&&rnd()<0.5)?pick([C.grass,C.grassD]):(rnd()<0.3?C.rockL:C.sand);}
+else if(y>h-3)c=pick([C.rock,C.rockL]);
+else c=pick([C.rockD,C.rock]);
+put(x,y,z,jitter(c,0.03));}
+}}
+// sea floor around the island (visible through shallow water)
+for(let x=-46;x<=46;x++)for(let z=-46;z<=46;z++){
+if(!has(x,0,z)&&!has(x,1,z)){
+const d=Math.hypot(x,z);
+if(d<44)put(x,-2,z,jitter(C.rockD,0.02));}}
+}
+
+/* ---- stone quay & pier ---- */
+function buildQuay(){
+// waterfront promenade along the inlet edge
+for(let x=-2;x<=8;x++)for(let z=14;z<=18;z++){
+fill(x,0,z,x,2,z,pick([C.stone,C.stoneD]));}
+// pier extending into the sea
+for(let z=14;z<=30;z++){fill(2,1,z,5,2,z,pick([C.stone,C.stoneD]));
+if(z%4===0){fill(2,-1,z,2,1,z,C.woodD);fill(5,-1,z,5,1,z,C.woodD);}}
+// cross pier
+for(let x=2;x<=14;x++){fill(x,1,24,x,2,26,pick([C.stone,C.stoneD]));
+if(x%4===0){fill(x,-1,24,x,1,24,C.woodD);fill(x,-1,26,x,1,26,C.woodD);}}
+// steps from promenade up to town
+for(let i=0;i<8;i++){fill(-2,3+i,10-i,-1,3+i,10-i,C.stone);fill(-2,3+i,10-i,-1,3+i,10-i,C.stoneD);}
+}
+
+/* ---- houses ---- */
+function groundY(x,z){for(let y=26;y>=0;y--)if(has(x,y,z))return y;return 0;}
+function house(x,y,z,w,d,h,wallC,roofC,opts){
+opts=opts||{};
+// walls
+shell(x,y,z,x+w-1,y+h-1,z+d-1,wallC);
+// fill interior floor
+fill(x,y,z,x+w-1,y,z+d-1,C.stoneD);
+// door + windows on +z face
+const dz=z+d-1;
+const dx=x+Math.floor(w/2);
+fill(dx,y,dz,dx,y+1,dz,C.door);
+for(let wx=x+1;wx<x+w-1;wx+=2){
+if(wx===dx)continue;
+put(wx,y+2,dz,C.window);
+put(wx,y+1,dz,pick([C.shutter,C.shutter2]));}
+// side windows
+for(let wz=z+1;wz<z+d-1;wz+=2){put(x+w-1,y+2,wz,C.window);put(x,y+2,wz,C.window);}
+// terracotta roof: stepped gable along x
+const rh=Math.ceil(d/2);
+for(let r=0;r<rh;r++){
+fill(x-1,y+h+r,z+r,x+w,y+h+r,z+d-1-r,pick([roofC,C.terracottaD]));}
+// ridge cap
+fill(x-1,y+h+rh-1,z+Math.floor(d/2),x+w,y+h+rh-1,z+Math.floor(d/2),C.terracottaD);
+// chimney sometimes
+if(opts.chimney){const cx=x+1+Math.floor(rnd()*(w-2));
+fill(cx,y+h+rh-1,z+1,cx,y+h+rh+1,z+1,C.stoneD);}
+// balcony sometimes
+if(opts.balcony){
+fill(x,y+2,z+d,x+w-1,y+2,z+d,C.wood);
+for(let bx=x;bx<x+w;bx++)put(bx,y+3,z+d,C.woodD);}
+}
+
+function buildTown(){
+const spots=[
+[-30,11,-20,5,4,4],[-24,12,-22,4,4,3],[-18,11,-18,5,5,4],
+[-31,10,-12,4,4,3],[-25,11,-14,5,4,4],[-19,10,-10,4,4,3],
+[-30,9,-4,5,4,4],[-23,10,-6,4,5,3],[-16,9,-4,4,4,3],
+[-29,8,2,4,4,3],[-22,9,0,5,4,4],[-15,8,2,4,4,3],
+[-8,7,-8,4,4,3],[-7,6,-2,4,3,3],[-6,5,4,3,4,3],
+];
+for(const[x,,z,w,d,h]of spots){
+let gy=0;
+for(let i=0;i<w;i++)for(let j=0;j<d;j++)gy=Math.max(gy,groundY(x+i,z+j));
+fill(x,Math.max(0,gy-3),z,x+w-1,gy-1,z+d-1,C.rock);
+const wall=pick(C.pastels);
+let roof=pick([C.terracotta,C.terracottaD,[0.85,0.5,0.3]]);
+house(x,gy,z,w,d,h,wall,roof,{chimney:rnd()<0.5,balcony:rnd()<0.35});
+}}
+
+/* ---- church with dome & bell tower ---- */
+function buildChurch(){
+const x=-27,z=-24;
+let gy=0;
+for(let i=0;i<=12;i++)for(let j=0;j<=9;j++)gy=Math.max(gy,groundY(x+i,z+j));
+const y=gy;
+fill(x,Math.max(0,gy-3),z,x+12,gy-1,z+9,C.rock);
+// nave
+shell(x,y,z,x+7,y+6,z+9,C.white);
+fill(x,y,z,x+7,y,z+9,C.stoneD);
+// dome
+const cx=x+3,cz=z+4;
+for(let r=4;r>=1;r--){
+for(let dx=-r;dx<=r;dx++)for(let dz=-r;dz<=r;dz++){
+if(dx*dx+dz*dz<=r*r+0.5){
+const yy=y+7+(4-r);
+put(cx+dx,yy,cz+dz,r===1?C.yellow:C.blue);}}}
+// drum windows
+for(let a=0;a<8;a+=2){put(cx+Math.round(3.4*Math.cos(a*Math.PI/4)),y+6,cz+Math.round(3.4*Math.sin(a*Math.PI/4)),C.window);}
+// bell tower
+const tx=x+9,tz=z;
+shell(tx,y,tz,tx+3,y+11,tz+3,C.cream);
+for(let s=0;s<3;s++){fill(tx+1,y+8+s,tz,tx+2,y+8+s,tz+3,C.window);}
+fill(tx-1,y+12,tz-1,tx+4,y+12,tz+4,C.terracotta);
+fill(tx+1,y+13,tz+1,tx+2,y+14,tz+2,C.yellow);
+// entrance
+fill(x+3,y,z+9,x+4,y+2,z+9,C.door);
+put(x+3,y+3,z+9,C.window);put(x+4,y+3,z+9,C.window);
+}
+
+/* ---- lighthouse on the point ---- */
+const LIGHTHOUSE={x:16,y:0,z:-6};
+function buildLighthouse(){
+const{x:lx,z:lz}=LIGHTHOUSE;
+// rocky base
+for(let dx=-3;dx<=3;dx++)for(let dz=-3;dz<=3;dz++){
+const d=Math.hypot(dx,dz);
+if(d<=3.2){const h=Math.round(2.5-d*0.5);
+for(let y=0;y<=h;y++)put(lx+dx,y,lz+dz,jitter(rnd()<0.5?C.rock:C.rockD,0.03));}}
+const base=3;
+// tower: white with red bands, 9 tall, radius tapers
+for(let y=0;y<9;y++){
+const r=y<6?1.6:1.2;
+for(let dx=-2;dx<=2;dx++)for(let dz=-2;dz<=2;dz++){
+if(dx*dx+dz*dz<=r*r+0.3){
+const band=(y>=3&&y<=4)||(y>=7);
+put(lx+dx,base+y,lz+dz,band?C.red:C.white);}}}
+// gallery
+for(let dx=-2;dx<=2;dx++)for(let dz=-2;dz<=2;dz++){
+if(dx*dx+dz*dz<=2.6)put(lx+dx,base+9,lz+dz,C.stoneD);}
+// lamp room
+for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++){
+if(Math.abs(dx)+Math.abs(dz)<=1){
+put(lx+dx,base+10,lz+dz,C.lamp);
+put(lx+dx,base+11,lz+dz,C.lamp);}}
+// cap
+for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++){
+if(dx*dx+dz*dz<=1.2)put(lx+dx,base+12,lz+dz,C.red);}
+put(lx,base+13,lz,C.yellow);
+LIGHTHOUSE.top=[lx,base+11,lz];
+}
+
+/* ---- vegetation ---- */
+function tree(x,y,z,kind){
+if(kind==='cypress'){
+const h=4+Math.floor(rnd()*3);
+fill(x,y,z,x,y+1,z,C.woodD);
+for(let i=0;i<h;i++){
+const r=i<h*0.4?1:0;
+for(let dx=-r;dx<=r;dx++)for(let dz=-r;dz<=r;dz++){
+if(Math.abs(dx)+Math.abs(dz)<=r+ (r?0.5:0))
+put(x+dx,y+2+i,z+dz,jitter(rnd()<0.5?C.leaf:C.leafL,0.03));}}
+}else{ // olive / lemon
+fill(x,y,z,x,y+1,z,C.wood);
+const cy=y+3;
+for(let dx=-2;dx<=2;dx++)for(let dy=-1;dy<=2;dy++)for(let dz=-2;dz<=2;dz++){
+if(dx*dx+dy*dy*1.5+dz*dz<=3.5){
+const lemon=rnd()<0.08;
+put(x+dx,cy+dy,z+dz,lemon?C.yellow:jitter(rnd()<0.5?C.leafL:C.leaf,0.04));}}
+}}
+function buildVegetation(){
+const spots=[[-32,12,-24,'cypress'],[-14,10,-22,'cypress'],[-33,10,-8,'olive'],
+[-12,9,-14,'olive'],[-26,9,4,'cypress'],[-9,7,0,'olive'],[-31,8,6,'olive'],
+[-18,8,6,'cypress'],[6,4,10,'olive'],[-5,6,-12,'cypress']];
+for(const[x,y,z,k]of spots)tree(x,y,z,k);
+// flower boxes on the promenade
+for(let i=0;i<24;i++){
+const x=-2+Math.floor(rnd()*10),z=14+Math.floor(rnd()*4);
+if(has(x,2,z)&&!has(x,3,z))put(x,3,z,pick([C.red,C.yellow,[0.9,0.4,0.7],[0.9,0.5,0.2]]));}
+}
+
+/* ---- harbor clutter: barrels, crates, nets, lamps ---- */
+function buildHarborProps(){
+const props=[[-1,3,15],[0,3,17],[7,3,15],[8,3,17],[3,3,28],[4,3,20],[12,3,25],[6,3,25]];
+for(const[x,y,z]of props){
+const r=rnd();
+if(r<0.4){fill(x,y,z,x,y+1,z,C.wood);put(x,y+2,z,C.woodD);}
+else if(r<0.7){fill(x,y,z,x+1,y,z+1,C.woodD);put(x,y+1,z,C.wood);}
+else{ // lamp post
+fill(x,y,z,x,y+3,z,C.stoneD);put(x,y+4,z,C.lamp);}}
+// mooring posts along pier
+for(let z=16;z<=30;z+=4){put(1,3,z,C.woodD);put(6,3,z,C.woodD);}
+// fishing nets drying: two posts + lines
+for(let x=7;x<=10;x++){put(x,3,16,C.woodD);put(x,5,16,C.woodD);put(x,4,16,C.cream);}
+}
+
+/* ---- boats (dynamic, bob on waves) ---- */
+function boatHull(len,wid,hullC,trimC){
+const v=[];
+for(let x=0;x<len;x++){
+const taper=Math.min(1,Math.min(x,len-1-x)*0.5+0.4);
+for(let z=0;z<wid;z++){
+const zw=(z/(wid-1)-0.5)*2;
+if(Math.abs(zw)<=taper){
+v.push({x:x-(len>>1),y:0,z:z-((wid-1)>>1),c:hullC});
+if(Math.abs(zw)>taper-0.35)v.push({x:x-(len>>1),y:1,z:z-((wid-1)>>1),c:trimC});
+}}}
+return v;}
+function makeBoat(len,wid,hullC,trimC,sailC,withSail){
+const v=boatHull(len,wid,hullC,trimC);
+if(withSail){
+const mx=0;
+for(let y=1;y<=7;y++)v.push({x:mx,y:y,z:0,c:C.woodD}); // mast
+for(let y=2;y<=6;y++){ // sail triangle
+const wdt=6-y;
+for(let i=1;i<=wdt;i++)v.push({x:mx+i,y:y,z:0,c:sailC});}
+v.push({x:mx+1,y:7,z:0,c:C.red}); // pennant
+}else{
+// cabin boat
+fill2(v,-1,1,-1,1,2,C.cream);
+fill2(v,0,2,0,0,2,C.blue);
+for(let y=1;y<=3;y++)v.push({x:2,y:y,z:0,c:C.stoneD}); // small mast
+}
+return v;}
+function fill2(v,x0,y0,z0,x1,y1,z1,c){
+for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++)for(let z=z0;z<=z1;z++)v.push({x,y,z,c});}
+
+const boats=[];
+function buildBoats(){
+const defs=[
+{p:[-6,0.4,22],ry:0.5,len:9,wid:4,hull:C.blue,trim:C.white,sail:C.cream,sailOn:true,ph:0},
+{p:[10,0.4,26],ry:-0.9,len:8,wid:3,hull:C.red,trim:C.cream,sail:C.white,sailOn:true,ph:1.7},
+{p:[16,0.4,18],ry:2.2,len:7,wid:3,hull:[0.2,0.5,0.45],trim:C.white,sail:C.cream,sailOn:false,ph:3.1},
+{p:[-14,0.4,26],ry:1.2,len:10,wid:4,hull:C.wood,trim:C.red,sail:C.white,sailOn:true,ph:4.4},
+{p:[22,0.4,28],ry:-0.4,len:6,wid:3,hull:C.white,trim:C.blue,sail:C.cream,sailOn:false,ph:5.6},
+];
+for(const d of defs){
+const v=makeBoat(d.len,d.wid,d.hull,d.trim,d.sail,d.sailOn);
+boats.push({mesh:makeVao(makeInstances(v),false),base:d.p,ry:d.ry,ph:d.ph});}}
+
+/* ---- seagulls (dynamic) ---- */
+const gulls=[];
+function makeGull(){
+return[
+{x:0,y:0,z:0,c:C.white},{x:1,y:0,z:0,c:C.white},{x:-1,y:0,z:0,c:C.white},
+{x:0,y:0,z:1,c:C.white},{x:0,y:0,z:-1,c:[0.85,0.85,0.88]},
+{x:0,y:0,z:2,c:C.yellow},
+];}
+function buildGulls(){
+for(let i=0;i<5;i++){
+gulls.push({mesh:makeVao(makeInstances(makeGull()),false),
+r:14+i*4,h:12+i*2.2,sp:0.25+i*0.06,ph:i*1.9,cx:-8,cz:6});}}
+
+/* ---- clouds (dynamic, drift) ---- */
+const clouds=[];
+function makeCloud(seed){
+_s=seed;
+const v=[];
+const n=26+Math.floor(rnd()*18);
+for(let i=0;i<n;i++){
+const x=Math.floor((rnd()-0.5)*10),z=Math.floor((rnd()-0.5)*6),y=Math.floor((rnd()-0.5)*2);
+v.push({x,y,z,c:rnd()<0.85?C.white:[0.88,0.9,0.94]});}
+return v;}
+function buildClouds(){
+for(let i=0;i<6;i++){
+clouds.push({mesh:makeVao(makeInstances(makeCloud(9000+i*777)),false),
+x:-60+i*22,y:26+(i%3)*4,z:-30+((i*37)%50),sp:0.5+(i%3)*0.25});}}
+
+/* ---- water mesh ---- */
+let waterVao,waterCount;
+function buildWater(){
+const S=150,N=150;
+const verts=new Float32Array((N+1)*(N+1)*2);
+let k=0;
+for(let i=0;i<=N;i++)for(let j=0;j<=N;j++){
+verts[k++]=-S+i*(2*S/N);verts[k++]=-S+j*(2*S/N);}
+const idx=[];
+for(let i=0;i<N;i++)for(let j=0;j<N;j++){
+const a=i*(N+1)+j,b=a+1,c=a+N+1,d=c+1;
+idx.push(a,c,b,b,c,d);}
+waterVao=gl.createVertexArray();
+gl.bindVertexArray(waterVao);
+const vb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vb);
+gl.bufferData(gl.ARRAY_BUFFER,verts,gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+const ib=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ib);
+gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint32Array(idx),gl.STATIC_DRAW);
+gl.bindVertexArray(null);
+waterCount=idx.length;}
+
+/* ---- lighthouse beam mesh ---- */
+let beamVao,beamCount;
+function buildBeam(){
+// two opposing cones along ±x, apex at origin
+const P=[],D=[];
+const L=26,R=2.2;
+for(const s of[1,-1]){
+for(let i=0;i<10;i++){
+const a0=i/10*Math.PI*2,a1=(i+1)/10*Math.PI*2;
+P.push(0,0,0, s*L,R*Math.cos(a0),R*Math.sin(a0), s*L,R*Math.cos(a1),R*Math.sin(a1));
+D.push(0,1,1);}}
+beamVao=gl.createVertexArray();
+gl.bindVertexArray(beamVao);
+const vb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vb);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(P),gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);
+gl.enableVertexAttribArray(1);gl.vertexAttribPointer(1,1,gl.FLOAT,false,12,0);
+// need stride: pos(3)+d(1) interleaved -> rebuild interleaved
+const inter=new Float32Array(P.length/3*4);
+for(let i=0;i<P.length/3;i++){inter[i*4]=P[i*3];inter[i*4+1]=P[i*3+1];inter[i*4+2]=P[i*3+2];inter[i*4+3]=D[i];}
+gl.bindBuffer(gl.ARRAY_BUFFER,vb);
+gl.bufferData(gl.ARRAY_BUFFER,inter,gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,3,gl.FLOAT,false,16,0);
+gl.enableVertexAttribArray(1);gl.vertexAttribPointer(1,1,gl.FLOAT,false,16,12);
+gl.bindVertexArray(null);
+beamCount=P.length/3;}
+
+/* ---- assemble static world ---- */
+buildTerrain();
+buildQuay();
+buildTown();
+buildChurch();
+buildLighthouse();
+buildVegetation();
+buildHarborProps();
+buildBoats();
+buildGulls();
+buildClouds();
+buildWater();
+buildBeam();
+
+// static world instances (split: normal + emissive lamps)
+const staticList=[],emissiveList=[];
+for(const[key,c]of world){
+const[x,y,z]=key.split(',').map(Number);
+if(c===C.lamp)emissiveList.push({x,y,z,c});
+else staticList.push({x,y,z,c});}
+const staticMesh=makeVao(makeInstances(staticList),false);
+const emissiveMesh=makeVao(makeInstances(emissiveList),true);
+const VOXEL_COUNT=staticList.length+emissiveList.length;
+document.getElementById('hint').textContent='8-World Voxel Art Benchmark · lane 2 · '+VOXEL_COUNT.toLocaleString()+' voxels';
+
+/* ================= render ================= */
+gl.enable(gl.DEPTH_TEST);
+gl.enable(gl.CULL_FACE);
+gl.cullFace(gl.BACK);
+const SUN=v3norm([0.55,0.75,0.35]);
+const FOG=[0.78,0.86,0.90];
+
+const uSky={};['uF','uR','uU','uSun','uTan','uAsp'].forEach(n=>uSky[n]=gl.getUniformLocation(skyProg,n));
+const uVox={};['uProj','uView','uModel','uSun','uCam','uFog','uFogNear','uFogFar','uEmissive'].forEach(n=>uVox[n]=gl.getUniformLocation(voxProg,n));
+const uWat={};['uProj','uView','uTime','uSun','uCam'].forEach(n=>uWat[n]=gl.getUniformLocation(waterProg,n));
+const uBeam={};['uVP','uM','uC'].forEach(n=>uBeam[n]=gl.getUniformLocation(beamProg,n));
+
+// fullscreen triangle for sky
+const skyVao=gl.createVertexArray();
+gl.bindVertexArray(skyVao);
+const skyBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,skyBuf);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+gl.bindVertexArray(null);
+
+/* ---- camera & controls ---- */
+const cam={theta:0.7,phi:0.42,dist:62,target:[-6,8,2],auto:true};
+let dragging=false,lastX=0,lastY=0;
+canvas.addEventListener('pointerdown',e=>{dragging=true;lastX=e.clientX;lastY=e.clientY;canvas.setPointerCapture(e.pointerId);});
+canvas.addEventListener('pointermove',e=>{
+if(!dragging)return;
+cam.theta+=(e.clientX-lastX)*0.006;
+cam.phi=Math.max(0.08,Math.min(1.35,cam.phi+(e.clientY-lastY)*0.005));
+lastX=e.clientX;lastY=e.clientY;});
+canvas.addEventListener('pointerup',()=>dragging=false);
+canvas.addEventListener('wheel',e=>{e.preventDefault();cam.dist=Math.max(18,Math.min(110,cam.dist*(1+e.deltaY*0.001)));},{passive:false});
+window.addEventListener('keydown',e=>{
+if(e.key==='h'||e.key==='H')document.querySelectorAll('.ui').forEach(el=>el.classList.toggle('hidden'));
+if(e.key==='o'||e.key==='O')cam.auto=!cam.auto;});
+
+function resize(){
+const dpr=Math.min(window.devicePixelRatio||1,2);
+const w=Math.floor(canvas.clientWidth*dpr),h=Math.floor(canvas.clientHeight*dpr);
+if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}}
+
+function drawMesh(mesh,model,emissive){
+gl.uniformMatrix4fv(uVox.uModel,false,model);
+gl.uniform1f(uVox.uEmissive,emissive?1:0);
+gl.bindVertexArray(mesh.vao);
+gl.drawArraysInstanced(gl.TRIANGLES,0,36,mesh.count);}
+
+let prevT=0;
+function frame(t){
+t*=0.001;
+const dt=Math.min(0.05,t-prevT);prevT=t;
+resize();
+gl.viewport(0,0,canvas.width,canvas.height);
+const asp=canvas.width/Math.max(1,canvas.height);
+const proj=m4Persp(0.9,asp,0.5,400);
+
+if(cam.auto&&!dragging)cam.theta+=dt*0.12;
+const cp=Math.cos(cam.phi),sp=Math.sin(cam.phi);
+const eye=[
+cam.target[0]+cam.dist*cp*Math.sin(cam.theta),
+cam.target[1]+cam.dist*sp,
+cam.target[2]+cam.dist*cp*Math.cos(cam.theta)];
+const view=m4LookAt(eye,cam.target,[0,1,0]);
+const vp=m4Mul(proj,view);
+
+// sky
+gl.disable(gl.DEPTH_TEST);
+gl.useProgram(skyProg);
+const fwd=v3norm([cam.target[0]-eye[0],cam.target[1]-eye[1],cam.target[2]-eye[2]]);
+const right=v3norm([fwd[2],0,-fwd[0]]);
+const up=[
+right[1]*fwd[2]-right[2]*fwd[1],
+right[2]*fwd[0]-right[0]*fwd[2],
+right[0]*fwd[1]-right[1]*fwd[0]];
+gl.uniform3fv(uSky.uF,fwd);gl.uniform3fv(uSky.uR,right);gl.uniform3fv(uSky.uU,up);
+gl.uniform3fv(uSky.uSun,SUN);gl.uniform1f(uSky.uTan,Math.tan(0.45));gl.uniform1f(uSky.uAsp,asp);
+gl.bindVertexArray(skyVao);
+gl.drawArrays(gl.TRIANGLES,0,3);
+gl.enable(gl.DEPTH_TEST);
+
+// static voxels
+gl.useProgram(voxProg);
+gl.uniformMatrix4fv(uVox.uProj,false,proj);
+gl.uniformMatrix4fv(uVox.uView,false,view);
+gl.uniform3fv(uVox.uSun,SUN);
+gl.uniform3fv(uVox.uCam,eye);
+gl.uniform3fv(uVox.uFog,FOG);
+gl.uniform1f(uVox.uFogNear,60);gl.uniform1f(uVox.uFogFar,170);
+const I=m4T(0,0,0);
+drawMesh(staticMesh,I,false);
+drawMesh(emissiveMesh,I,true);
+
+// boats bobbing
+for(const b of boats){
+const bobY=b.base[1]+Math.sin(t*1.3+b.ph)*0.22;
+const roll=Math.sin(t*1.1+b.ph)*0.05;
+const m=m4Mul(m4T(b.base[0],bobY,b.base[2]),m4Mul(m4RY(b.ry+Math.sin(t*0.4+b.ph)*0.08),m4RZ(roll)));
+gl.uniformMatrix4fv(uVox.uModel,false,m);
+gl.uniform1f(uVox.uEmissive,0);
+gl.bindVertexArray(b.mesh.vao);
+gl.drawArraysInstanced(gl.TRIANGLES,0,36,b.mesh.count);}
+
+// seagulls circling
+for(const g of gulls){
+const a=t*g.sp+g.ph;
+const x=g.cx+Math.cos(a)*g.r,z=g.cz+Math.sin(a)*g.r;
+const y=g.h+Math.sin(t*0.8+g.ph)*1.5;
+const m=m4Mul(m4T(x,y,z),m4RY(-a));
+gl.uniformMatrix4fv(uVox.uModel,false,m);
+gl.bindVertexArray(g.mesh.vao);
+gl.drawArraysInstanced(gl.TRIANGLES,0,36,g.mesh.count);}
+
+// clouds drifting
+for(const c of clouds){
+c.x+=dt*c.sp;if(c.x>70)c.x=-70;
+const m=m4T(c.x,c.y,c.z);
+gl.uniformMatrix4fv(uVox.uModel,false,m);
+gl.bindVertexArray(c.mesh.vao);
+gl.drawArraysInstanced(gl.TRIANGLES,0,36,c.mesh.count);}
+
+// water
+gl.disable(gl.CULL_FACE);
+gl.useProgram(waterProg);
+gl.uniformMatrix4fv(uWat.uProj,false,proj);
+gl.uniformMatrix4fv(uWat.uView,false,view);
+gl.uniform1f(uWat.uTime,t);
+gl.uniform3fv(uWat.uSun,SUN);
+gl.uniform3fv(uWat.uCam,eye);
+gl.bindVertexArray(waterVao);
+gl.drawElements(gl.TRIANGLES,waterCount,gl.UNSIGNED_INT,0);
+
+// lighthouse beam
+gl.useProgram(beamProg);
+gl.uniformMatrix4fv(uBeam.uVP,false,vp);
+gl.uniform3fv(uBeam.uC,[1,0.9,0.5]);
+gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE);gl.depthMask(false);
+const lm=LIGHTHOUSE.top||[8,14,16];
+const bm=m4Mul(m4T(lm[0],lm[1],lm[2]),m4RY(t*0.9));
+gl.uniformMatrix4fv(uBeam.uM,false,bm);
+gl.bindVertexArray(beamVao);
+gl.drawArrays(gl.TRIANGLES,0,beamCount);
+gl.depthMask(true);gl.disable(gl.BLEND);gl.enable(gl.CULL_FACE);
+
+gl.bindVertexArray(null);
+requestAnimationFrame(frame);}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

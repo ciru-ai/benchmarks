@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Cyberpunk Alley · Neon Noodle Street</title>
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #070312; height: 100%; }
+  canvas { display: block; }
+  #ui {
+    position: fixed; left: 18px; bottom: 16px; z-index: 10;
+    font-family: "Segoe UI", system-ui, sans-serif; color: #cfe6ff;
+    pointer-events: none; user-select: none;
+    text-shadow: 0 0 12px rgba(255, 60, 200, .8);
+    transition: opacity .4s;
+  }
+  #ui h1 { margin: 0; font-size: 20px; letter-spacing: 3px; color: #ff5fd2; }
+  #ui p { margin: 4px 0 0; font-size: 12px; letter-spacing: 1px; color: #7fe9ff; opacity: .85; }
+  body.hide-ui #ui { opacity: 0; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="ui">
+  <h1>CYBERPUNK ALLEY</h1>
+  <p>rainy neon noodle street · drag to orbit · scroll to zoom · H hides UI</p>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { Reflector } from 'three/addons/objects/Reflector.js';
+
+// ---------- renderer / scene / camera ----------
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x070312);
+scene.fog = new THREE.FogExp2(0x0b0520, 0.020);
+
+const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 400);
+camera.position.set(0, 6.5, 13);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
+document.body.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 4.5, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.minDistance = 3;
+controls.maxDistance = 70;
+controls.maxPolarAngle = Math.PI * 0.495;
+let userTookControl = false;
+controls.addEventListener('start', () => { userTookControl = true; });
+
+addEventListener('keydown', (e) => {
+  if (e.key === 'h' || e.key === 'H') document.body.classList.toggle('hide-ui');
+});
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// ---------- lights ----------
+scene.add(new THREE.AmbientLight(0x4a4480, 2.2));
+const hemi = new THREE.HemisphereLight(0x6a4aaa, 0x14142a, 1.6);
+scene.add(hemi);
+const pinkLight = new THREE.PointLight(0xff3fbf, 60, 30, 1.8); pinkLight.position.set(-4, 7, 5); scene.add(pinkLight);
+const cyanLight = new THREE.PointLight(0x27e6ff, 55, 30, 1.8); cyanLight.position.set(4.5, 8, -6); scene.add(cyanLight);
+const noodleLight = new THREE.PointLight(0xff8c3a, 45, 18, 1.8); noodleLight.position.set(-3.2, 3.2, 2.5); scene.add(noodleLight);
+const farLight = new THREE.PointLight(0x8a5bff, 50, 34, 1.8); farLight.position.set(0, 9, -16); scene.add(farLight);
+
+// ---------- voxel batching ----------
+const solidVox = [];   // [x, y, z, colorHex]
+const glowVox = [];    // emissive voxels
+const rand = (a, b) => a + Math.random() * (b - a);
+const pick = (arr) => arr[(Math.random() * arr.length) | 0];
+
+function vox(list, x, y, z, c) { list.push([x, y, z, c]); }
+
+const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+const solidMat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.15 });
+const glowMat = new THREE.MeshStandardMaterial({ roughness: 0.4, metalness: 0.1, emissiveIntensity: 1.0 });
+
+function buildInstanced(list, material, emissive) {
+  const mesh = new THREE.InstancedMesh(boxGeo, material, list.length);
+  const m = new THREE.Matrix4();
+  const col = new THREE.Color();
+  for (let i = 0; i < list.length; i++) {
+    const [x, y, z, c] = list[i];
+    m.makeTranslation(x, y, z);
+    mesh.setMatrixAt(i, m);
+    col.setHex(c);
+    mesh.setColorAt(i, col);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  scene.add(mesh);
+  return mesh;
+}
+
+// ---------- buildings ----------
+const wallPalette = [0x3a3450, 0x2f3d52, 0x463462, 0x383052, 0x2a3a4e, 0x50345c, 0x33405a];
+const windowPalette = [0xffd27a, 0x7af0ff, 0xff7ad9, 0xb0ff8a, 0xfff3b0, 0x9db4ff];
+
+function building(cx, cz, w, d, h) {
+  const base = pick(wallPalette);
+  const accent = pick([0x4a3a6a, 0x2a4a5a, 0x5a2a4a]);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      for (let z = 0; z < d; z++) {
+        const edge = (x === 0 || z === 0 || x === w - 1 || z === d - 1);
+        if (!edge && y < h - 1) continue;
+        const wx = cx - ((w - 1) >> 1) + x;
+        const wz = cz - ((d - 1) >> 1) + z;
+        if (edge && y > 1 && y < h - 1 && Math.random() < 0.22) {
+          vox(glowVox, wx, y + 0.5, wz, pick(windowPalette));
+        } else {
+          const c = (y % 7 === 0) ? accent : base;
+          vox(solidVox, wx, y + 0.5, wz, c);
+        }
+      }
+    }
+  }
+  // rooftop clutter: AC units, tanks, antennas
+  const topY = h + 0.5;
+  const n = 2 + (Math.random() * 4 | 0);
+  for (let i = 0; i < n; i++) {
+    const rx = cx + ((Math.random() * (w - 2) | 0) - ((w - 2) >> 1));
+    const rz = cz + ((Math.random() * (d - 2) | 0) - ((d - 2) >> 1));
+    vox(solidVox, rx, topY, rz, pick([0x3a3a4a, 0x2a3a3a, 0x4a3a3a]));
+    if (Math.random() < 0.5) vox(solidVox, rx, topY + 1, rz, 0x33333f);
+  }
+  if (Math.random() < 0.7) {
+    const ax = cx + ((Math.random() * w | 0) - (w >> 1));
+    const az = cz + ((Math.random() * d | 0) - (d >> 1));
+    const ah = 2 + (Math.random() * 4 | 0);
+    for (let i = 0; i < ah; i++) vox(solidVox, ax, topY + i, az, 0x555566);
+    vox(glowVox, ax, topY + ah, az, 0xff3344); // antenna beacon
+  }
+}
+
+// left row (alley wall at x = -5)
+building(-9, -16, 7, 10, 22);
+building(-9, -4, 7, 9, 17);
+building(-9, 7, 7, 9, 25);
+building(-9, 17, 7, 8, 15);
+// right row (alley wall at x = +5)
+building(9, -17, 7, 9, 19);
+building(9, -6, 7, 9, 26);
+building(9, 5, 7, 9, 16);
+building(9, 16, 7, 9, 21);
+// end caps closing the alley
+building(0, -26, 12, 6, 28);
+building(-1, 27, 14, 6, 24);
+// distant skyline towers
+building(-20, -8, 8, 12, 34);
+building(21, 2, 9, 12, 38);
+building(-19, 14, 8, 10, 30);
+building(20, -18, 8, 10, 32);
+building(0, -38, 16, 8, 42);
+
+// ---------- wet reflective street ----------
+const mirror = new Reflector(new THREE.PlaneGeometry(90, 90), {
+  textureWidth: 512, textureHeight: 512, color: 0x8890a0
+});
+mirror.rotation.x = -Math.PI / 2;
+mirror.position.y = 0;
+scene.add(mirror);
+
+const asphalt = new THREE.Mesh(
+  new THREE.PlaneGeometry(90, 90),
+  new THREE.MeshStandardMaterial({ color: 0x06060f, transparent: true, opacity: 0.66, roughness: 0.35, metalness: 0.6 })
+);
+asphalt.rotation.x = -Math.PI / 2;
+asphalt.position.y = 0.02;
+scene.add(asphalt);
+
+// sidewalk curbs
+for (let z = -24; z <= 24; z++) {
+  vox(solidVox, -5.5, 0.5, z, 0x2c2c3a);
+  vox(solidVox, 5.5, 0.5, z, 0x2c2c3a);
+}
+
+// ---------- neon glow streaks on the wet street ----------
+function glowTexture() {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 128;
+  const g = cv.getContext('2d');
+  const gr = g.createRadialGradient(64, 64, 4, 64, 64, 62);
+  gr.addColorStop(0, 'rgba(255,255,255,0.9)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(cv);
+}
+const streakTex = glowTexture();
+function streak(x, z, color, size) {
+  const mat = new THREE.MeshBasicMaterial({
+    map: streakTex, color, transparent: true, opacity: 0.5,
+    blending: THREE.AdditiveBlending, depthWrite: false
+  });
+  const p = new THREE.Mesh(new THREE.PlaneGeometry(size, size * 1.8), mat);
+  p.rotation.x = -Math.PI / 2;
+  p.position.set(x, 0.05, z);
+  scene.add(p);
+}
+streak(-4, 5, 0xff3fbf, 4);
+streak(4.2, -6, 0x27e6ff, 4.5);
+streak(-3.4, 2.5, 0xff8c3a, 3.5);
+streak(0, -16, 0x8a5bff, 6);
+streak(3.8, 12, 0x59ff8a, 3.5);
+
+// ---------- neon signs (canvas textures) ----------
+const flickerSigns = [];
+function signTexture(text, fg, bg, vertical) {
+  const cv = document.createElement('canvas');
+  cv.width = 128; cv.height = 256;
+  const g = cv.getContext('2d');
+  g.fillStyle = bg; g.fillRect(0, 0, 128, 256);
+  g.strokeStyle = fg; g.lineWidth = 6; g.strokeRect(7, 7, 114, 242);
+  g.fillStyle = fg;
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  const chars = [...text];
+  if (vertical) {
+    g.font = 'bold 58px sans-serif';
+    const step = 236 / chars.length;
+    chars.forEach((ch, i) => g.fillText(ch, 64, 20 + step * (i + 0.5)));
+  } else {
+    g.font = 'bold 44px sans-serif';
+    g.fillText(text, 64, 128);
+  }
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+function addSign(text, fg, bg, x, y, z, rotY, w, h, vertical, flicker) {
+  const mat = new THREE.MeshBasicMaterial({ map: signTexture(text, fg, bg, vertical), side: THREE.DoubleSide, transparent: true });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+  mesh.position.set(x, y, z);
+  mesh.rotation.y = rotY;
+  scene.add(mesh);
+  if (flicker) flickerSigns.push({ mat, phase: Math.random() * 10, speed: rand(4, 12) });
+  return mesh;
+}
+
+// left wall signs (facing +x, rotY = PI/2)
+addSign('拉麺', '#ff5fd2', '#1a0524', -4.9, 9, 6, Math.PI / 2, 2, 5, true, true);
+addSign('BAR', '#27e6ff', '#041a20', -4.9, 12, -3, Math.PI / 2, 1.6, 3.2, true, false);
+addSign('ネット', '#59ff8a', '#04200c', -4.9, 7.5, -12, Math.PI / 2, 1.8, 4.5, true, true);
+addSign(' HOTEL', '#ffd27a', '#241505', -4.9, 14, 15, Math.PI / 2, 1.8, 3.6, false, false);
+// right wall signs (facing -x, rotY = -PI/2)
+addSign('寿司', '#ff8c3a', '#200c04', 4.9, 8, -5, -Math.PI / 2, 1.8, 4.5, true, true);
+addSign('CLUB 9', '#ff3f6e', '#200410', 4.9, 12.5, 4, -Math.PI / 2, 2, 4, false, true);
+addSign('VR', '#9db4ff', '#0a0f24', 4.9, 6.5, 13, -Math.PI / 2, 1.6, 3.2, true, false);
+addSign('24H', '#7af0ff', '#041a20', 4.9, 10, -15, -Math.PI / 2, 1.6, 3.2, true, true);
+// big billboard on the far end-cap building
+addSign('NEON 2077', '#ff5fd2', '#12042a', 0, 18, -22.9, 0, 9, 4.5, false, false);
+addSign('サイバー', '#27e6ff', '#041a20', 0, 12, 23.9, Math.PI, 8, 3.5, false, true);
+
+// ---------- noodle shop stall ----------
+const wood = 0x8a5a2b, woodDark = 0x5f3d1c, roofRed = 0xb03040, roofDark = 0x7a1f2c;
+// counter
+for (let x = -5; x <= -2; x++) {
+  vox(solidVox, x, 1.5, 1, wood);
+  vox(solidVox, x, 1.5, 4, woodDark);
+}
+for (let x = -5; x <= -2; x++) vox(solidVox, x, 2.5, 1, 0xd9c9a8); // counter top
+// back wall + shelves
+for (let y = 1; y <= 5; y++) { vox(solidVox, -5.5, y + 0.5, 2.5, woodDark); }
+for (let x = -5; x <= -3; x++) vox(glowVox, x, 4.5, 2.5, 0xffd27a); // shelf glow
+// stall roof (striped)
+for (let x = -6; x <= -1; x++) {
+  for (let z = 0; z <= 5; z++) {
+    vox(solidVox, x, 6.5, z, ((x + z) % 2 === 0) ? roofRed : roofDark);
+  }
+}
+// support poles
+for (const [px, pz] of [[-1.5, 0.5], [-1.5, 4.5]]) {
+  for (let y = 1; y <= 6; y++) vox(solidVox, px, y + 0.5, pz, 0x444455);
+}
+// red lanterns under the roof
+for (let i = 0; i < 4; i++) {
+  const lx = -5 + i;
+  vox(glowVox, lx, 5.5, 2.5, 0xff4a2a);
+  vox(glowVox, lx, 5.5, 0.5, 0xff6a3a);
+}
+// stools
+for (let x = -5; x <= -2; x++) vox(solidVox, x, 0.5, 5.5, 0x6a4a8a);
+// menu board
+addSign('ラーメン', '#ffd27a', '#3a1505', -3.5, 4.6, 0.2, 0, 3.4, 1.7, false, false);
+// steam vent beside the stall
+const steamOrigins = [
+  { x: -1.2, y: 1, z: 3.2 },
+  { x: 4.6, y: 1, z: -10 },
+  { x: -4.6, y: 1, z: -8 },
+];
+
+// ---------- tangled cables ----------
+const cableMat = new THREE.MeshStandardMaterial({ color: 0x14141e, roughness: 0.9 });
+function cable(x1, y1, z1, x2, y2, z2, sag) {
+  const a = new THREE.Vector3(x1, y1, z1);
+  const b = new THREE.Vector3(x2, y2, z2);
+  const mid = a.clone().add(b).multiplyScalar(0.5);
+  mid.y -= sag;
+  const curve = new THREE.CatmullRomCurve3([a, mid, b]);
+  const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 14, 0.035, 4), cableMat);
+  scene.add(tube);
+}
+for (let i = 0; i < 9; i++) {
+  const z = -20 + i * 5 + rand(-1, 1);
+  const y1 = rand(8, 16), y2 = rand(8, 16);
+  cable(-5.4, y1, z, 5.4, y2, z + rand(-1.5, 1.5), rand(1, 2.5));
+}
+// cables running along the walls
+cable(-5.2, 11, -20, -5.2, 13, 20, 0.6);
+cable(5.2, 12, -20, 5.2, 10, 20, 0.6);
+cable(-5.2, 15, -18, 5.2, 17, -14, 1.2);
+
+// ---------- rain ----------
+const RAIN_COUNT = 750;
+const rainMat = new THREE.MeshBasicMaterial({ color: 0x9fb8ff, transparent: true, opacity: 0.32 });
+const rain = new THREE.InstancedMesh(new THREE.BoxGeometry(0.03, 0.55, 0.03), rainMat, RAIN_COUNT);
+rain.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+scene.add(rain);
+const drops = [];
+for (let i = 0; i < RAIN_COUNT; i++) {
+  drops.push({ x: rand(-28, 28), y: rand(0, 30), z: rand(-28, 28), s: rand(14, 24) });
+}
+const rainM = new THREE.Matrix4();
+
+// ---------- steam ----------
+function steamTexture() {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 64;
+  const g = cv.getContext('2d');
+  const gr = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+  gr.addColorStop(0, 'rgba(255,255,255,0.85)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(cv);
+}
+const steamTex = steamTexture();
+const steamParticles = [];
+for (const o of steamOrigins) {
+  for (let i = 0; i < 10; i++) {
+    const mat = new THREE.SpriteMaterial({
+      map: steamTex, color: 0xcfd8ff, transparent: true, opacity: 0,
+      blending: THREE.AdditiveBlending, depthWrite: false
+    });
+    const s = new THREE.Sprite(mat);
+    s.position.set(o.x, o.y, o.z);
+    scene.add(s);
+    steamParticles.push({ s, o, life: Math.random() * 3, max: rand(2.2, 3.4), drift: rand(-0.3, 0.3) });
+  }
+}
+
+// ---------- hovering vehicles ----------
+const vehicles = [];
+function vehicle(bodyColor, glowColor, y, z, dir, speed) {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.55, 1.1), new THREE.MeshStandardMaterial({ color: bodyColor, roughness: 0.4, metalness: 0.6 }));
+  g.add(body);
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.45, 0.9), new THREE.MeshStandardMaterial({ color: 0x101018, roughness: 0.2, metalness: 0.8 }));
+  cabin.position.y = 0.45;
+  g.add(cabin);
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xfff6d0 });
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.9), headMat);
+  head.position.set(dir * 1.25, 0, 0);
+  g.add(head);
+  const tailMat = new THREE.MeshBasicMaterial({ color: 0xff2244 });
+  const tail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.9), tailMat);
+  tail.position.set(-dir * 1.25, 0.05, 0);
+  g.add(tail);
+  const under = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.08, 0.8), new THREE.MeshBasicMaterial({ color: glowColor, transparent: true, opacity: 0.85 }));
+  under.position.y = -0.34;
+  g.add(under);
+  g.position.set(rand(-30, 30), y, z);
+  scene.add(g);
+  vehicles.push({ g, dir, speed, baseY: y, bob: Math.random() * 6.28 });
+}
+vehicle(0x3a4a6a, 0x27e6ff, 13, -8, 1, 7);
+vehicle(0x6a3a5a, 0xff3fbf, 16, 6, -1, 9);
+vehicle(0x4a5a3a, 0x59ff8a, 11, 16, 1, 6);
+vehicle(0x5a4a2a, 0xffb03a, 18, -18, -1, 11);
+
+// ---------- finalize instanced voxels ----------
+buildInstanced(solidVox, solidMat, false);
+const glowMesh = buildInstanced(glowVox, glowMat, true);
+glowMesh.material.emissive = new THREE.Color(0xffffff);
+glowMesh.material.emissiveMap = null;
+// make glow voxels actually emit their own color: use basic-ish trick via emissive white * vertex color is not supported,
+// so instead give the glow mesh a MeshBasicMaterial-like look with slight emissive feel:
+glowMesh.material = new THREE.MeshBasicMaterial({ toneMapped: false });
+// re-apply instance colors to the new material
+{
+  const col = new THREE.Color();
+  for (let i = 0; i < glowVox.length; i++) { col.setHex(glowVox[i][3]); glowMesh.setColorAt(i, col); }
+  glowMesh.instanceColor.needsUpdate = true;
+}
+
+window.VOXEL_COUNT = solidVox.length + glowVox.length;
+
+// ---------- animate ----------
+const clock = new THREE.Clock();
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const t = clock.elapsedTime;
+
+  // rain
+  for (let i = 0; i < RAIN_COUNT; i++) {
+    const d = drops[i];
+    d.y -= d.s * dt;
+    d.x += 1.2 * dt;
+    if (d.y < 0) { d.y = rand(24, 30); d.x = rand(-28, 28); d.z = rand(-28, 28); }
+    rainM.makeTranslation(d.x, d.y, d.z);
+    rain.setMatrixAt(i, rainM);
+  }
+  rain.instanceMatrix.needsUpdate = true;
+
+  // steam
+  for (const p of steamParticles) {
+    p.life += dt;
+    if (p.life > p.max) { p.life = 0; p.o && (p.s.position.set(p.o.x, p.o.y, p.o.z)); }
+    const k = p.life / p.max;
+    p.s.position.y = p.o.y + k * 3.2;
+    p.s.position.x = p.o.x + Math.sin(t * 1.5 + p.drift * 10) * 0.25 + p.drift * k;
+    const sc = 0.5 + k * 1.6;
+    p.s.scale.set(sc, sc, sc);
+    p.s.material.opacity = Math.sin(Math.PI * k) * 0.4;
+  }
+
+  // sign flicker
+  for (const f of flickerSigns) {
+    const n = Math.sin(t * f.speed + f.phase) * 0.5 + Math.sin(t * 23 + f.phase * 3) * 0.5;
+    f.mat.opacity = n > -0.7 ? 0.85 + 0.15 * Math.sin(t * f.speed) : 0.25;
+  }
+
+  // vehicles
+  for (const v of vehicles) {
+    v.g.position.x += v.dir * v.speed * dt;
+    if (v.g.position.x > 38) v.g.position.x = -38;
+    if (v.g.position.x < -38) v.g.position.x = 38;
+    v.g.position.y = v.baseY + Math.sin(t * 1.4 + v.bob) * 0.35;
+    v.g.rotation.z = Math.sin(t * 1.1 + v.bob) * 0.04;
+  }
+
+  // subtle light pulsing
+  pinkLight.intensity = 60 + Math.sin(t * 2.1) * 12;
+  cyanLight.intensity = 55 + Math.sin(t * 1.7 + 2) * 12;
+  noodleLight.intensity = 45 + Math.sin(t * 3.3) * 6;
+
+  // gentle cinematic sway down the alley until the user takes control
+  if (!userTookControl) {
+    const a = Math.sin(t * 0.18) * 0.42;
+    camera.position.set(Math.sin(a) * 10.5, 6.5 + Math.sin(t * 0.3) * 0.6, 2 + Math.cos(a) * 10.5);
+    controls.target.set(0, 4.5, -2);
+  }
+
+  controls.update();
+  renderer.render(scene, camera);
+}
+animate();
+</script>
+</body>
+</html>
