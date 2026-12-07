@@ -10,6 +10,7 @@ const watchId = query.get('watch');
 const record = query.get('result');
 const watch = watchId !== null || record !== null;
 let displayed = {status:'ready',racers:[],total:164,elapsedMs:0,feed:[]};
+let recordingData = null;
 let race = null, host = null, lastPublished = false, starting = false, preparation = 0;
 let taskNames = [], featured = [], stale = false, watchTime = 0, lastUpdate = 0, link = null;
 let timer, broadcasting = false, lobby = null;
@@ -24,10 +25,10 @@ const tasksPromise = fetch('./tasks.json').then(async r=>{
   return tasks;
 });
 tasksPromise.then(()=>draw()).catch(e=>notice(e.message));
-fetch('./featured.json',{cache:'no-cache'}).then(r=>r.ok ? r.json() : []).then(data=>{featured=data;draw();}).catch(()=>{});
+const featuredPromise=fetch('./featured.json',{cache:'no-cache'}).then(r=>r.ok ? r.json() : []).then(data=>{featured=data;draw();}).catch(()=>{});
 
 function draw() {
-  render(displayed,{watch,stale,taskNames,featured,gateway:gateway?.upstream,
+  render(displayed,{watch,stale,recorded:!!recordingData,taskNames,featured,gateway:gateway?.upstream,
     shareReady:(!watch && displayed.status==='ready') || (!!link && (watch || lastPublished)),canExport:watch ? !!lastUpdate : !!race && !starting});
 }
 function refresh() { if (race) displayed = race.snapshot(); draw(); }
@@ -82,8 +83,7 @@ async function start(inputs) {
     void (async ()=>{
       let delay=1000;
       while (!await broadcast(writer,final)) {
-        if (host !== writer) return;
-        notice('The sweep is scored. Reconnecting to send the final score to spectators…');
+        if (host===writer) notice('The sweep is scored. Reconnecting to send the final score to spectators…');
         await wait(delay);
         delay=Math.min(15000,delay*2);
       }
@@ -125,22 +125,34 @@ async function share(configs) {
   catch {notice(link);}
 }
 function exportRun() {
-  const data=watch ? {benchmark:'HumanEvalSweep',snapshot:displayed} : race?.exportRun();
+  const data=watch ? {benchmark:'HumanEvalSweep',...(recordingData || {snapshot:displayed})} : race?.exportRun();
   if (!data) return;
   const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
   const a=document.createElement('a');a.href=url;a.download='HumanEvalSweep-'+(watch?'scoreboard':'run')+'.json';a.click();
   setTimeout(()=>URL.revokeObjectURL(url),10000);
 }
+async function loadRecording(id) {
+  if (!/^[a-z0-9-]{1,70}$/.test(id)) throw Error('Unknown recorded sweep.');
+  const response=await fetch('./results/'+id+'.json');
+  if (!response.ok) throw Error('Recorded sweep unavailable.');
+  const data=await response.json();
+  recordingData=data;
+  displayed=data.snapshot;
+  lastUpdate=Math.max(1,lastUpdate);
+  if (data.events && data.config) {
+    const {attachRecording}=await import('./recording.js');
+    const repeat=document.getElementById('new-run');
+    repeat.href='./?preset=blackwell&slots='+data.config.clientSlots;
+    repeat.firstChild.textContent='Use these racer settings ';
+    attachRecording(data,s=>{displayed=s;draw();});
+  }
+  draw();
+}
 async function startWatching() {
-  link=location.href;draw();
+  link='https://llm.ciru.ai/research/humanevalsweep/'+location.search;draw();
   if (record && !watchId) {
-    if (!/^[a-z0-9-]{1,70}$/.test(record)) return notice('Unknown recorded sweep.');
-    try {
-      const response=await fetch('./results/'+record+'.json');
-      if (!response.ok) throw Error('Recorded sweep unavailable.');
-      const data=await response.json();
-      displayed=data.snapshot;lastUpdate=1;draw();return;
-    } catch(e) {return notice(e.message);}
+    try {await loadRecording(record);} catch(e) {notice(e.message);}
+    return;
   }
   if (!/^[0-9a-f]{32}$/.test(watchId ?? '')) return notice('Invalid spectator link.');
   displayed={status:'preparing',total:164,elapsedMs:0,racers:[],feed:[]};draw();
@@ -154,13 +166,23 @@ async function startWatching() {
       stale=displayed.status==='running' && Date.now()-watchTime>12000;
       notice(stale && displayed.status==='running' ? 'Waiting for the host to publish another update.' : '');
       draw();
-      if (['completed','error','stopped'].includes(displayed.status)) return;
+      if (['completed','error','stopped'].includes(displayed.status)) {
+        await featuredPromise;
+        const official=featured.find(f=>f.watch===watchId);
+        if (official) {
+          try {await loadRecording(new URL(official.url,location.href).searchParams.get('result'));} catch { /* Retain the live terminal score. */ }
+        }
+        return;
+      }
     } catch(e) {stale=!!lastUpdate;notice(e.message);draw();}
     await wait(document.hidden ? 4000 : 1100);
   }
 }
-const defaults={...(gateway?.preset==='blackwell'?BLACKWELL:{}),...(gateway?{baseUrl:gateway.upstream}:{}),
-  ...(gateway?.slots?{slots:gateway.slots}:{})};
+const useBlackwell=query.get('preset')==='blackwell' || gateway?.preset==='blackwell';
+const selectedSlots=Number(query.get('slots'));
+const defaults={...(useBlackwell?BLACKWELL:{}),...(gateway?{baseUrl:gateway.upstream}:{}),
+  ...(gateway?.slots?{slots:gateway.slots}:{}),
+  ...(useBlackwell && Number.isInteger(selectedSlots) && selectedSlots>=1 && selectedSlots<=164?{slots:selectedSlots}:{})};
 initView({start,stop,share,exportRun},defaults);
 draw();
 if (watch) void startWatching();

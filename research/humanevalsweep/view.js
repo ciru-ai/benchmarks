@@ -1,3 +1,4 @@
+import {BLACKWELL} from './engine.js';
 const TOTAL = 164;
 const COLORS = ['#ff6866', '#5cd3ff', '#f7bc68', '#9bafff', '#63d8af', '#e99bd2'];
 const STATE = {q:'Queued', r:'Running', g:'Grading', p:'Passed', f:'Failed', e:'Error', s:'Stopped'};
@@ -76,6 +77,7 @@ function inputField(container, name, label, value, options = {}) {
 }
 function updateLegends() {
   const all = [...$('config-list').children];
+  $('add-racer').disabled=all.length>=16;
   all.forEach((box, index) => {
     write(box.querySelector('legend'), 'Racer ' + (index + 1));
     box.querySelector('.remove').hidden = all.length === 1;
@@ -102,7 +104,16 @@ function addForm(c) {
     updateLegends();
     $('add-racer').focus();
   });
-  box.append(remove);
+  const preset = node('button','preset','Use Qwen4 Blackwell settings');
+  preset.type='button';
+  preset.addEventListener('click',()=>{
+    const values={...BLACKWELL,maxTokens:'',extra:JSON.stringify(BLACKWELL.extra)};
+    for (const [key,value] of Object.entries(values)) {
+      const field=box.querySelector('[name="'+key+'"]');
+      if (field) {field.value=value;field.setCustomValidity('');}
+    }
+  });
+  box.append(preset,remove);
   $('config-list').append(box);
   updateLegends();
   return box;
@@ -466,7 +477,7 @@ function updateFeatured(featured) {
     if (entry.summary) group.append(node('span','featured-summary',entry.summary));
     links.push(group);
   }
-  $('featured').replaceChildren(node('span','','Featured runs'), ...links);
+  $('featured').replaceChildren(node('span','','Qwen4 Blackwell Edition · RTX 5090'), ...links);
   $('featured').hidden = !links.length;
 }
 export function render(snapshot = {}, options = {}) {
@@ -487,7 +498,7 @@ export function render(snapshot = {}, options = {}) {
   write($('run-status'),runState === 'stale' ? 'Updates delayed' : LABELS[runState] || status);
   $('run-status').dataset.state = runState;
   const meta = [];
-  if (watch) meta.push('Spectator view');
+  if (watch) meta.push(options.recorded ? 'Recorded sweep' : 'Spectator view');
   else if (options.gateway) meta.push('Local launcher');
   meta.push(racers.length + (racers.length === 1 ? ' racer' : ' racers'),total + ' tasks');
   write($('run-meta'),meta.join(' · '));
