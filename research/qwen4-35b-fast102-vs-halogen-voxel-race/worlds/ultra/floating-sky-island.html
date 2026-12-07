@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Floating Sky Island — Voxel World</title>
+<style>
+  html,body{margin:0;padding:0;overflow:hidden;background:#7cc6ff;height:100%;
+    font-family:'Segoe UI',system-ui,-apple-system,sans-serif;}
+  #c{display:block;width:100vw;height:100vh;cursor:grab;}
+  #c.drag{cursor:grabbing;}
+  #vig{position:fixed;inset:0;pointer-events:none;
+    background:radial-gradient(ellipse at 50% 42%,rgba(0,0,0,0) 55%,rgba(20,30,60,.28) 100%);}
+  #ui{position:fixed;inset:0;pointer-events:none;color:#fff;transition:opacity .35s;}
+  #ui.hidden{opacity:0;}
+  #title{position:absolute;top:22px;left:26px;text-shadow:0 2px 10px rgba(10,30,70,.55);}
+  #title h1{margin:0;font-size:26px;letter-spacing:4px;font-weight:800;}
+  #title p{margin:4px 0 0;font-size:12px;letter-spacing:2px;opacity:.85;}
+  #badge{position:absolute;top:24px;right:26px;text-align:right;font-size:12px;
+    letter-spacing:1px;opacity:.9;text-shadow:0 2px 8px rgba(10,30,70,.5);}
+  #badge b{display:block;font-size:15px;letter-spacing:2px;}
+  #hint{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);
+    font-size:11.5px;letter-spacing:1.5px;padding:7px 16px;border-radius:20px;
+    background:rgba(12,24,52,.35);backdrop-filter:blur(4px);white-space:nowrap;
+    text-shadow:0 1px 4px rgba(0,0,0,.4);}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="vig"></div>
+<div id="ui">
+  <div id="title"><h1>FLOATING SKY ISLAND</h1><p>8-WORLD VOXEL ART BENCHMARK · LANE 3</p></div>
+  <div id="badge"><b id="statVox">— voxels</b>drag · scroll · H hides UI</div>
+  <div id="hint">Ancient Watchtower &amp; Windmill · Twin Waterfalls · Docked Steampunk Airship</div>
+</div>
+<script>
+'use strict';
+/* ============================== setup ============================== */
+const canvas=document.getElementById('c'),ctx=canvas.getContext('2d');
+let W=innerWidth,H=innerHeight,DPR=Math.min(2,devicePixelRatio||1);
+function resize(){W=innerWidth;H=innerHeight;DPR=Math.min(2,devicePixelRatio||1);
+  canvas.width=W*DPR|0;canvas.height=H*DPR|0;ctx.setTransform(DPR,0,0,DPR,0,0);}
+addEventListener('resize',resize);resize();
+document.getElementById('statVox').textContent='…';
+addEventListener('keydown',e=>{if(e.key==='h'||e.key==='H')document.getElementById('ui').classList.toggle('hidden');});
+
+let seed=20261206>>>0;
+const rnd=()=>((seed=(seed*1664525+1013904223)>>>0)/4294967296);
+const lerp=(a,b,t)=>a+(b-a)*t, clamp=(v,a,b)=>v<a?a:v>b?b:v;
+
+/* ============================== palette ============================== */
+const C={
+  grassA:[112,196,86],grassB:[88,172,66],grassC:[64,142,60],
+  dirt:[126,92,60],dirtD:[102,72,46],
+  stone:[136,130,146],stoneD:[106,100,118],stoneL:[160,155,170],
+  crystal:[188,124,255],
+  wood:[142,98,58],woodD:[104,70,42],plank:[172,126,76],
+  leafA:[70,164,82],leafB:[98,188,94],leafC:[152,198,88],blossom:[236,152,182],
+  roofP:[126,96,216],roofR:[204,86,72],
+  sail:[240,232,208],brass:[214,170,86],
+  hull:[152,104,62],hullD:[116,78,46],
+  balloonR:[208,86,76],balloonC:[244,234,210],
+  water:[92,180,236],root:[96,68,46],
+  cloud:[252,252,255],cloudS:[228,236,250],
+  bird:[46,50,66],lantern:[255,214,120],
+};
+
+/* ============================== voxel world ============================== */
+const V=new Map();
+const key=(x,y,z)=>x+','+y+','+z;
+function put(x,y,z,c,o){V.set(key(x,y,z),{x,y,z,c,o:o||0,shade:0.92+rnd()*0.16});}
+const HGT=new Map();          // island top height per column
+const LOWY=new Map();         // island bottom y per column
+const R_ISLE=15, TOP=20;
+function hnoise(x,z){return Math.sin(x*0.34+1.7)*Math.cos(z*0.31-0.6)*1.3+Math.sin((x+z)*0.17+0.4)*0.9;}
+
+/* island body: grass cap, dirt band, tapering stone keel */
+for(let x=-19;x<=19;x++)for(let z=-19;z<=19;z++){
+  const r=Math.hypot(x,z);
+  const edge=R_ISLE+Math.sin(Math.atan2(z,x)*5+2.0)*0.9+Math.sin(x*0.9+z*1.3)*0.4;
+  if(r>edge)continue;
+  let h=Math.round(TOP+hnoise(x,z));
+  const depth=2+Math.round(Math.pow(clamp(1-r/edge,0,1),1.35)*16+rnd()*2);
+  for(let y=h;y>h-depth;y--){
+    let c;
+    if(y===h)c=[C.grassA,C.grassB,C.grassC][(rnd()*3)|0];
+    else if(y>h-3)c=rnd()<0.5?C.dirt:C.dirtD;
+    else{const q=rnd();c=q<0.14?C.stoneD:q<0.24?C.stoneL:C.stone;}
+    put(x,y,z,c);
+  }
+  HGT.set(x+','+z,h);LOWY.set(x+','+z,h-depth+1);
+  if(rnd()<0.045&&r<edge-4)put(x,h-depth-1+((rnd()*2)|0),z,C.crystal,2); // crystal pockets
+}
+/* crystal veins on lower sides */
+for(let i=0;i<26;i++){
+  const a=rnd()*Math.PI*2,rr=R_ISLE-1-rnd()*2;
+  const x=Math.round(Math.cos(a)*rr),z=Math.round(Math.sin(a)*rr);
+  if(!HGT.has(x+','+z))continue;
+  const y=LOWY.get(x+','+z)+1+((rnd()*4)|0);
+  put(x,y,z,C.crystal,2);
+}
+
+const topAt=(x,z)=>{const h=HGT.get(x+','+z);return h===undefined?-999:h;};
+
+/* ============================== tower ============================== */
+function buildTower(tx,tz){
+  let base=-999;
+  for(let dx=-2;dx<=2;dx++)for(let dz=-2;dz<=2;dz++){const h=topAt(tx+dx,tz+dz);if(h>base)base=h;}
+  for(let dx=-2;dx<=2;dx++)for(let dz=-2;dz<=2;dz++){
+    const h=topAt(tx+dx,tz+dz);if(h===-999)continue;
+    for(let y=h+1;y<=base;y++)put(tx+dx,y,tz+dz,C.stoneD);
+  }
+  for(let dy=1;dy<=12;dy++)for(let dx=-2;dx<=2;dx++)for(let dz=-2;dz<=2;dz++){
+    if(dx*dx+dz*dz>4.6)continue;
+    const q=rnd();put(tx+dx,base+dy,tz+dz,q<0.2?C.stoneL:q<0.35?C.stoneD:C.stone);
+  }
+  put(tx,base+1,tz+2,C.woodD);put(tx,base+2,tz+2,C.woodD);            // door
+  put(tx+2,base+5,tz,C.lantern,2);put(tx-2,base+8,tz,C.lantern,2);    // windows
+  put(tx,base+10,tz+2,C.lantern,2);
+  for(let dx=-2;dx<=2;dx++)for(let dz=-2;dz<=2;dz++){                 // battlements
+    if(dx*dx+dz*dz>4.6)continue;
+    if((dx+dz+4)%2===0)put(tx+dx,base+13,tz+dz,C.stoneL);
+  }
+  for(let k=0;k<4;k++){                                                // conical roof
+    const rr=3-k*0.85;
+    for(let dx=-3;dx<=3;dx++)for(let dz=-3;dz<=3;dz++)
+      if(dx*dx+dz*dz<=rr*rr+0.4)put(tx+dx,base+14+k,tz+dz,k===3?C.brass:C.roofP);
+  }
+  put(tx,base+18,tz,C.crystal,2);
+}
+buildTower(-7,-6);
+
+/* ============================== windmill ============================== */
+const HUB={x:0,y:0,z:0};
+const BLADES=[];
+function buildMill(wx,wz){
+  let base=-999;
+  for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++){const h=topAt(wx+dx,wz+dz);if(h>base)base=h;}
+  for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++){
+    const h=topAt(wx+dx,wz+dz);if(h===-999)continue;
+    for(let y=h+1;y<=base;y++)put(wx+dx,y,wz+dz,C.stoneD);
+  }
+  for(let dy=1;dy<=5;dy++)for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++){
+    const edge=Math.abs(dx)===1||Math.abs(dz)===1;
+    if(edge){
+      let c=dy<=2?C.stone:((dx!==0&&dz!==0)?C.woodD:C.wood);
+      put(wx+dx,base+dy,wz+dz,c);
+    }
+  }
+  put(wx,base+1,wz+1,C.woodD);put(wx,base+2,wz+1,C.woodD);
+  put(wx,base+4,wz+1,C.lantern,2);
+  for(let k=0;k<3;k++){
+    const s=1-k;
+    for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++)
+      if(Math.abs(dx)<=s+ (k===2?0:0)||k<2)put(wx+dx,base+6+k,wz+dz,C.roofR);
+  }
+  put(wx,base+8,wz,C.roofR);
+  HUB.x=wx;HUB.y=base+5;HUB.z=wz+2.3;
+  put(wx,HUB.y,wz+2,C.brass);
+  for(const arm of [[1,0],[-1,0],[0,1],[0,-1]])
+    for(let i=1;i<=5;i++)
+      BLADES.push({x:arm[0]*i,y:arm[1]*i,c:i===5?C.brass:(i%2?C.woodD:C.sail),s:i===5?0.8:1});
+}
+buildMill(7,-7);
+
+/* ============================== trees ============================== */
+function tree(x,z,kind){
+  const b=topAt(x,z);if(b===-999)return;
+  const th=3+((rnd()*3)|0);
+  for(let y=b+1;y<=b+th;y++)put(x,y,z,rnd()<0.5?C.wood:C.woodD);
+  const lc=kind===2?C.blossom:kind===1?C.leafC:C.leafA;
+  const rad=2+(rnd()<0.4?1:0);
+  for(let dx=-rad;dx<=rad;dx++)for(let dy=-1;dy<=rad;dy++)for(let dz=-rad;dz<=rad;dz++){
+    const d=dx*dx+dy*dy*1.4+dz*dz;
+    if(d>rad*rad+0.5)continue;
+    if(rnd()<0.14)continue;
+    const q=rnd();
+    put(x+dx,b+th+dy,z+dz,q<0.5?lc:q<0.8?(kind===2?C.blossom:C.leafB):C.leafC);
+  }
+}
+const SPOTS=[[-11,3],[-10,-11],[1,10],[10,6],[11,-2],[-3,11],[4,11],[-12,-4],[12,9],[0,-12],[-6,8],[8,-12]];
+SPOTS.forEach((p,i)=>{
+  if(topAt(p[0],p[1])===-999)return;
+  tree(p[0],p[1],i%4===3?2:(i%3===0?1:0));
+});
+
+/* ============================== pond + channel ============================== */
+const POND={x:2,z:-8};
+for(let dx=-2;dx<=2;dx++)for(let dz=-2;dz<=2;dz++){
+  const x=POND.x+dx,z=POND.z+dz,h=topAt(x,z);
+  if(h===-999||dx*dx+dz*dz>4.4)continue;
+  V.delete(key(x,h,z));put(x,h-1,z,C.water,1);
+}
+/* channel toward south edge */
+let fallX=0,fallY=0,fallZ=0;
+for(let t=1;t<=9;t++){
+  const x=Math.round(POND.x+0.32*t),z=Math.round(POND.z-1.02*t);
+  const h=topAt(x,z);if(h===-999)break;
+  V.delete(key(x,h,z));put(x,h-1,z,C.water,1);
+  fallX=x;fallY=h-1;fallZ=z;
+}
+const fallDirX=(fallX-POND.x),fallDirZ=(fallZ-POND.z);
+const fallLen=Math.hypot(fallDirX,fallDirZ)||1;
+
+/* thin second waterfall off a lower crack (west side) */
+let crackX=0,crackY=0,crackZ=0;
+{
+  const a=2.55,x=Math.round(Math.cos(a)*(R_ISLE-1)),z=Math.round(Math.sin(a)*(R_ISLE-1));
+  if(topAt(x,z)!==-999){crackX=x;crackZ=z;crackY=topAt(x,z)-6;}
+  else{crackX=fallX;crackZ=fallZ;crackY=fallY;}
+}
+
+/* ============================== dock ============================== */
+const dockA=0.46,dockUX=Math.cos(dockA),dockUZ=Math.sin(dockA);
+let dockEndX=0,dockEndZ=0,dockY=21;
+{
+  let eh=topAt(Math.round(dockUX*13),Math.round(dockUZ*13));
+  if(eh===-999)eh=20;dockY=eh+1;
+  for(let i=0;i<8;i++){
+    const x=Math.round(dockUX*(12+i)),z=Math.round(dockUZ*(12+i));
+    for(let d=-1;d<=1;d++)
+      put(x+Math.round(-dockUZ*d),dockY,z+Math.round(dockUX*d),i%2?C.plank:C.wood);
+    if(i===3||i===7)for(let y=dockY-1;y>dockY-6;y--)put(x,y,z,C.woodD); // posts
+    if(i===7){dockEndX=x;dockEndZ=z;}
+    if(i===6){put(x,dockY+2,z,C.woodD);put(x-1,dockY+2,z-1,C.brass);}
+  }
+}
+
+/* ============================== airship (dynamic group) ============================== */
+const SHIP={x:dockUX*22,z:dockUZ*22,y:dockY+8};
+const shipVox=[];
+{
+  const S=(x,y,z,c,o,s)=>shipVox.push({x,y,z,c,o:o||0,s:s||1});
+  for(let dx=-5;dx<=5;dx++)for(let dy=-2;dy<=2;dy++)for(let dz=-2;dz<=2;dz++){
+    const q=(dx/5.4)*(dx/5.4)+(dy/2.4)*(dy/2.4)+(dz/2.4)*(dz/2.4);
+    if(q>1)continue;
+    const stripe=Math.floor((dx+6)/2)%2;
+    S(dx,dy+1,dz,stripe?C.balloonR:C.balloonC);
+  }
+  for(let dz=-2;dz<=2;dz++)S(-6,1,dz,C.roofR);           // tail fin
+  S(-7,2,0,C.roofR);S(-7,3,0,C.roofR);
+  for(let dz=-3;dz<=3;dz++)if(Math.abs(dz)>1)S(-5,0,dz,C.balloonR); // side fins
+  for(let dx=-3;dx<=3;dx++)for(let dz=-1;dz<=1;dz++){
+    S(dx,-2,dz,C.plank);
+    if(dx===-3||dx===3)S(dx,-1,dz,C.brass);
+  }
+  for(let dx=-3;dx<=3;dx++)for(let dz=-1;dz<=1;dz++)S(dx,-3,dz,Math.abs(dx)===3?C.hullD:C.hull);
+  for(let dx=-2;dx<=2;dx++)S(dx,-4,0,dx===0||Math.abs(dx)===2?C.hullD:C.hull);
+  for(let dx=-1;dx<=1;dx++)S(dx,-5,0,C.hullD);
+  S(-1,-4,1,C.lantern,2);S(1,-4,-1,C.lantern,2);S(0,-4,1,C.lantern,2); // portholes
+  S(4,-2,0,C.brass);S(5,-2,0,C.brass);
+}
+const PROP=[];
+for(const arm of [[1,0],[0,1],[-1,0],[0,-1]])
+  for(let i=1;i<=3;i++)PROP.push({x:arm[0]*i,y:arm[1]*i,c:i===3?C.brass:C.woodD,s:0.7});
+
+/* ============================== hanging roots ============================== */
+for(let i=0;i<16;i++){
+  const a=rnd()*Math.PI*2,rr=4+rnd()*10;
+  const x=Math.round(Math.cos(a)*rr),z=Math.round(Math.sin(a)*rr);
+  const by=LOWY.get(x+','+z);if(by===undefined)continue;
+  let rx=x,rz=z,y=by-1;
+  const len=3+((rnd()*6)|0);
+  for(let k=0;k<len;k++){
+    put(rx,y,rz,rnd()<0.7?C.root:C.woodD);
+    if(rnd()<0.45)rx+=rnd()<0.5?1:-1;
+    if(rnd()<0.3)rz+=rnd()<0.5?1:-1;
+    y--;
+  }
+  if(rnd()<0.5)put(rx,y,rz,C.leafB);
+}
+
+/* ============================== floating islets ============================== */
+function islet(ix,iy,iz,rad,withTree){
+  for(let dx=-rad-1;dx<=rad+1;dx++)for(let dz=-rad-1;dz<=rad+1;dz++){
+    const r=Math.hypot(dx,dz);if(r>rad+0.3)continue;
+    const depth=1+Math.round((1-r/(rad+0.5))*4+rnd());
+    for(let k=0;k<=depth;k++){
+      const c=k===0?(rnd()<0.5?C.grassA:C.grassB):k<2?C.dirt:C.stoneD;
+      put(ix+dx,iy-k,iz+dz,c);
+    }
+    if(rnd()<0.1)put(ix+dx,iy-depth-1,iz+dz,C.crystal,2);
+  }
+  if(withTree){const b=iy;
+    for(let y=1;y<=3;y++)put(ix,b+y,iz,C.wood);
+    for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++)for(let dy=0;dy<=2;dy++)
+      if(dx*dx+dz*dz+dy*dy<4.5&&rnd()>0.15)put(ix+dx,b+3+dy-1,iz+dz,rnd()<0.6?C.leafB:C.leafA);
+    put(ix,b+5,iz,C.leafC);
+  }
+}
+islet(-24,12,-7,3,true);
+islet(17,5,-19,2,false);
+islet(25,24,-4,2,true);
+
+/* ============================== clouds (dynamic groups) ============================== */
+const CLOUDS=[];
+function cloud(cx,cy,cz,speed,scale){
+  const vox=[],n=3+((rnd()*3)|0);
+  for(let p=0;p<n;p++){
+    const px=(rnd()-0.5)*7*scale,py=(rnd()-0.5)*1.6*scale,pz=(rnd()-0.5)*4*scale;
+    const w=2+((rnd()*3)|0),d=1+((rnd()*2)|0);
+    for(let dx=-w;dx<=w;dx++)for(let dz=-d;dz<=d;dz++)
+      if(dx*dx/(w*w+0.5)+dz*dz/(d*d+0.5)<=1.15&&rnd()>0.12)
+        vox.push({x:px+dx,y:py+((Math.abs(dx)+Math.abs(dz))%2?0:0),z:pz+dz,
+                  c:rnd()<0.25?C.cloudS:C.cloud,s:0.9+rnd()*0.25});
+  }
+  CLOUDS.push({x:cx,y:cy,z:cz,speed,vox});
+}
+cloud(-30,30,-14,1.1,1.2);cloud(26,36,-26,0.8,1.5);cloud(-16,42,18,0.9,1.1);
+cloud(30,14,16,1.3,1.0);cloud(-34,10,10,0.7,1.3);cloud(6,46,30,1.0,1.6);
+cloud(-8,6,-28,0.85,1.2);cloud(38,26,-2,1.15,1.0);
+
+/* ============================== waterfall particles ============================== */
+function makeFall(ox,oy,oz,dx,dz,spread,n,size){
+  const P=[];const L=Math.hypot(dx,dz)||1;dx/=L;dz/=L;
+  for(let i=0;i<n;i++)P.push({
+    x:ox+(rnd()-0.5)*spread,y:oy-rnd()*26,z:oz+(rnd()-0.5)*spread,
+    vx:dx*(0.6+rnd()*0.8),vz:dz*(0.6+rnd()*0.8),vy:-1-rnd()*3,s:size*(0.6+rnd()*0.6)});
+  return {P,ox,oy,oz};
+}
+const FALLS=[makeFall(fallX,fallY,fallZ,fallDirX,fallDirZ,1.6,110,0.7),
+             makeFall(crackX,crackY,crackZ,-Math.cos(2.55),-Math.sin(2.55),0.8,36,0.5)];
+
+/* ============================== birds ============================== */
+const BIRDS=[];
+for(let i=0;i<4;i++)BIRDS.push({r:23+rnd()*9,y:27+rnd()*9,sp:0.14+rnd()*0.1,ph:rnd()*7});
+
+/* ============================== visible-voxel bake ============================== */
+const STATIC=[];
+for(const v of V.values()){
+  if(V.has(key(v.x+1,v.y,v.z))&&V.has(key(v.x-1,v.y,v.z))&&
+     V.has(key(v.x,v.y+1,v.z))&&V.has(key(v.x,v.y-1,v.z))&&
+     V.has(key(v.x,v.y,v.z+1))&&V.has(key(v.x,v.y,v.z-1)))continue;
+  STATIC.push(v);
+}
+document.getElementById('statVox').textContent=V.size.toLocaleString()+' voxels';
+
+/* ============================== camera & input ============================== */
+const cam={theta:0.25,phi:0.36,dist:60,tx:0,tty:17,tz:0};
+let dragging=false,lastX=0,lastY=0,idle=0;
+canvas.addEventListener('pointerdown',e=>{dragging=true;lastX=e.clientX;lastY=e.clientY;
+  canvas.classList.add('drag');canvas.setPointerCapture(e.pointerId);});
+addEventListener('pointerup',()=>{dragging=false;canvas.classList.remove('drag');});
+addEventListener('pointermove',e=>{
+  if(!dragging)return;idle=0;
+  cam.theta+=(e.clientX-lastX)*0.006;
+  cam.phi=clamp(cam.phi+(e.clientY-lastY)*0.004,0.06,1.25);
+  lastX=e.clientX;lastY=e.clientY;});
+canvas.addEventListener('wheel',e=>{e.preventDefault();idle=0;
+  cam.dist=clamp(cam.dist+e.deltaY*0.045,26,110);},{passive:false});
+
+/* ============================== renderer ============================== */
+const FOV=50*Math.PI/180;
+const HAZE=[186,214,242];
+let eyeX=0,eyeY=0,eyeZ=0,fx=0,fy=0,fz=1,rx=1,ry=0,rz=0,ux=0,uy=1,uz=0,focal=1;
+const PX=new Float64Array(8),PY=new Float64Array(8);
+function camSetup(){
+  const cp=Math.cos(cam.phi),sp=Math.sin(cam.phi);
+  eyeX=cam.tx+cam.dist*cp*Math.sin(cam.theta);
+  eyeY=cam.tty+cam.dist*sp;
+  eyeZ=cam.tz+cam.dist*cp*Math.cos(cam.theta);
+  let dx=cam.tx-eyeX,dy=cam.tty-eyeY,dz=cam.tz-eyeZ;
+  const l=Math.hypot(dx,dy,dz);fx=dx/l;fy=dy/l;fz=dz/l;
+  rx=-fz;ry=0;rz=fx; // right = f x up(0,1,0)
+  const rl=Math.hypot(rx,ry,rz)||1;rx/=rl;ry/=rl;rz/=rl;
+  ux=ry*fz-rz*fy;uy=rz*fx-rx*fz;uz=rx*fy-ry*fx;
+  focal=(H*0.5)/Math.tan(FOV/2);
+}
+function proj(cx,cy,cz,out){
+  const dx=cx-eyeX,dy=cy-eyeY,dz=cz-eyeZ;
+  const zv=dx*fx+dy*fy+dz*fz;
+  if(zv<0.5)return false;
+  const xv=dx*rx+dy*ry+dz*rz,yv=dx*ux+dy*uy+dz*uz;
+  out[0]=W/2+xv*focal/zv;out[1]=H/2-yv*focal/zv;out[2]=zv;
+  return true;
+}
+/* face corner index sets: 0..3 bottom ring, 4..7 top ring (x/z: -,- +,- +,+ -,+ ) */
+const FACE_TOP=[4,5,6,7],
+      FACE_PX=[1,2,6,5],FACE_NX=[0,4,7,3],
+      FACE_PZ=[2,3,7,6],FACE_NZ=[0,1,5,4];
+const SHADE={t:1.0,px:0.88,nx:0.6,pz:0.76,nz:0.54};
+const RL=[],HALO=[];
+const tmp=[0,0,0];
+function drawVoxel(v,t){
+  const x=v.x+(v.ox||0),y=v.y+(v.oy||0),z=v.z+(v.oz||0),hs=0.5*(v.s||1);
+  const x0=x-hs,x1=x+hs,y0=y-hs,y1=y+hs,z0=z-hs,z1=z+hs;
+  /* quick depth + cull */
+  let dx=x-eyeX,dy=y-eyeY,dz=z-eyeZ;
+  const zv=dx*fx+dy*fy+dz*fz;
+  if(zv<1||zv>160)return;
+  /* project 8 corners */
+  const cs=[[x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1],[x0,y1,z0],[x1,y1,z0],[x1,y1,z1],[x0,y1,z1]];
+  for(let i=0;i<8;i++){
+    const c=cs[i];
+    const ex=c[0]-eyeX,ey=c[1]-eyeY,ez=c[2]-eyeZ;
+    const ev=ex*fx+ey*fy+ez*fz;if(ev<0.4)return;
+    const xv=ex*rx+ey*ry+ez*rz,yv=ex*ux+ey*uy+ez*uz;
+    PX[i]=W/2+xv*focal/ev;PY[i]=H/2-yv*focal/ev;
+  }
+  const fog=clamp((zv-58)/75,0,0.72);
+  let sh=v.shade||1;
+  if(v.o===1)sh*=0.92+0.14*Math.sin(t*2.2+x*0.7+z*0.9);      // water shimmer
+  if(v.o===2)sh=Math.max(sh,1.15);                             // glow pops
+  const c=v.c;
+  const face=(ids,mul)=>{
+    const r=lerp(c[0]*sh*mul,HAZE[0],fog)|0,g=lerp(c[1]*sh*mul,HAZE[1],fog)|0,b=lerp(c[2]*sh*mul,HAZE[2],fog)|0;
+    ctx.fillStyle='rgb('+r+','+g+','+b+')';
+    ctx.beginPath();ctx.moveTo(PX[ids[0]],PY[ids[0]]);
+    ctx.lineTo(PX[ids[1]],PY[ids[1]]);ctx.lineTo(PX[ids[2]],PY[ids[2]]);ctx.lineTo(PX[ids[3]],PY[ids[3]]);
+    ctx.closePath();ctx.fill();
+  };
+  if(eyeY>y)face(FACE_TOP,SHADE.t);
+  if(eyeX>x)face(FACE_PX,SHADE.px);else face(FACE_NX,SHADE.nx);
+  if(eyeZ>z)face(FACE_PZ,SHADE.pz);else face(FACE_NZ,SHADE.nz);
+  if(v.o===2&&HALO.length<160){
+    if(proj(x,y,z,tmp)){HALO.push({sx:tmp[0],sy:tmp[1],r:clamp(focal/zv*2.6,3,26),
+      a:(v.c===C.lantern?0.5:0.4)*(0.75+0.25*Math.sin(t*3+x))});}
+  }
+}
+
+/* ============================== main loop ============================== */
+let last=performance.now();
+function frame(now){
+  const t=now/1000,dt=clamp((now-last)/1000,0,0.05);last=now;
+  idle+=dt;
+  if(!dragging&&idle>2.2)cam.theta+=dt*0.055;          // gentle auto-orbit
+  const bobPhi=cam.phi+Math.sin(t*0.4)*0.008;
+  const savedPhi=cam.phi;cam.phi=bobPhi;camSetup();cam.phi=savedPhi;
+
+  /* sky */
+  const g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#5fa9ee');g.addColorStop(0.55,'#8ecbff');g.addColorStop(1,'#e8f4ff');
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+  /* sun glow */
+  const sg=ctx.createRadialGradient(W*0.78,H*0.16,4,W*0.78,H*0.16,H*0.5);
+  sg.addColorStop(0,'rgba(255,246,214,0.9)');sg.addColorStop(0.25,'rgba(255,238,180,0.32)');sg.addColorStop(1,'rgba(255,238,180,0)');
+  ctx.fillStyle=sg;ctx.fillRect(0,0,W,H);
+
+  RL.length=0;HALO.length=0;
+
+  /* clouds */
+  for(const cl of CLOUDS){
+    let ox=cl.x+t*cl.speed;ox=((ox+48)%96+96)%96-48;
+    for(const v of cl.vox)RL.push({x:v.x+ox,y:v.y,z:v.z,c:v.c,s:v.s,shade:0.98});
+  }
+  /* island + built statics */
+  for(const v of STATIC)RL.push(v);
+  /* windmill blades */
+  {
+    const A=t*1.4,ca=Math.cos(A),sa=Math.sin(A);
+    for(const b of BLADES){
+      const bx=b.x*ca-b.y*sa,by=b.x*sa+b.y*ca;
+      RL.push({x:HUB.x+bx,y:HUB.y+by,z:HUB.z,c:b.c,s:b.s,shade:0.95});
+    }
+  }
+  /* airship */
+  {
+    const bob=Math.sin(t*0.9)*0.7,sway=Math.sin(t*0.6)*0.25;
+    for(const v of shipVox)RL.push({x:v.x+SHIP.x+sway,y:v.y+SHIP.y+bob,z:v.z+SHIP.z,c:v.c,o:v.o,s:v.s,shade:1});
+    const A=t*9,ca=Math.cos(A),sa=Math.sin(A);
+    for(const p of PROP){
+      const py=p.x*ca-p.y*sa,pz=p.x*sa+p.y*ca;
+      RL.push({x:SHIP.x+sway+5.4,y:SHIP.y+bob-2+py,z:SHIP.z+pz,c:p.c,s:p.s,shade:1});
+    }
+    /* mooring ropes */
+    ctx.strokeStyle='rgba(70,48,28,0.85)';ctx.lineWidth=1.6;
+    for(const s of [[-2.5,1],[2.5,-1]]){
+      const ax=SHIP.x+sway+s[0],ay=SHIP.y+bob-3.2,az=SHIP.z+s[1];
+      const bx2=dockEndX,by2=dockY+2,bz2=dockEndZ;
+      if(proj(ax,ay,az,tmp)){
+        const x1=tmp[0],y1=tmp[1];
+        if(proj((ax+bx2)/2,(ay+by2)/2-1.6,(az+bz2)/2,tmp)){
+          ctx.beginPath();ctx.moveTo(x1,y1);
+          ctx.quadraticCurveTo(tmp[0],tmp[1],...(()=>{proj(bx2,by2,bz2,tmp);return[tmp[0],tmp[1]];})());
+          ctx.stroke();
+        }
+      }
+    }
+  }
+  /* birds */
+  for(const b of BIRDS){
+    const a=t*b.sp+b.ph;
+    const bx=cam.tx+Math.cos(a)*b.r,bz=cam.tz+Math.sin(a)*b.r;
+    const by=b.y+Math.sin(t*1.7+b.ph)*1.4;
+    const wx=-Math.sin(a),wz=Math.cos(a),flap=Math.sin(t*9+b.ph)*0.7;
+    RL.push({x:bx,y:by,z:bz,c:C.bird,s:0.5,shade:0.9});
+    RL.push({x:bx+wx,y:by+flap,z:bz+wz,c:C.bird,s:0.45,shade:0.9});
+    RL.push({x:bx-wx,y:by+flap,z:bz-wz,c:C.bird,s:0.45,shade:0.9});
+  }
+  /* waterfalls */
+  for(const f of FALLS){
+    for(const p of f.P){
+      p.vy-=11*dt;if(p.vy<-15)p.vy=-15;
+      p.y+=p.vy*dt;p.x+=p.vx*dt;p.z+=p.vz*dt;
+      if(p.y<f.oy-27){p.y=f.oy-rnd()*1.2;p.x=f.ox+(rnd()-0.5)*1.2;p.z=f.oz+(rnd()-0.5)*1.2;p.vy=-1-rnd()*2;}
+      const fade=clamp((p.y-(f.oy-27))/6,0,1);
+      RL.push({x:p.x,y:p.y,z:p.z,c:C.water,s:p.s,shade:1.05,alpha:fade,water:true});
+    }
+  }
+
+  /* sort & draw */
+  for(const v of RL){
+    const dx=v.x-eyeX,dy=v.y-eyeY,dz=v.z-eyeZ;
+    v._d=dx*fx+dy*fy+dz*fz;
+  }
+  RL.sort((a,b)=>b._d-a._d);
+  for(const v of RL){
+    if(v.alpha!==undefined&&v.alpha<0.05)continue;
+    if(v.alpha!==undefined){ctx.globalAlpha=v.alpha;drawVoxel(v,t);ctx.globalAlpha=1;}
+    else drawVoxel(v,t);
+  }
+  /* glow halos */
+  if(HALO.length){
+    ctx.globalCompositeOperation='lighter';
+    for(const h of HALO){
+      const gr=ctx.createRadialGradient(h.sx,h.sy,0,h.sx,h.sy,h.r);
+      gr.addColorStop(0,'rgba(255,220,140,'+(h.a*0.55)+')');
+      gr.addColorStop(1,'rgba(255,220,140,0)');
+      ctx.fillStyle=gr;ctx.beginPath();ctx.arc(h.sx,h.sy,h.r,0,7);ctx.fill();
+    }
+    ctx.globalCompositeOperation='source-over';
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

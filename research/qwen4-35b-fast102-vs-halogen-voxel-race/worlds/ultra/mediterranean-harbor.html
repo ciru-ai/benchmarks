@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mediterranean Cliffside Harbor — Voxel World</title>
+<style>
+  html,body{margin:0;padding:0;overflow:hidden;background:#8fd0e8;height:100%;}
+  canvas{display:block;}
+  #ui{
+    position:fixed;left:16px;bottom:14px;z-index:5;
+    font-family:"Segoe UI",system-ui,sans-serif;color:#fff;
+    background:rgba(10,30,50,.45);backdrop-filter:blur(6px);
+    padding:10px 14px;border-radius:10px;line-height:1.45;
+    font-size:13px;user-select:none;transition:opacity .4s;
+  }
+  #ui b{font-size:15px;letter-spacing:.5px;}
+  #ui .dim{opacity:.75;font-size:11.5px;}
+  #ui.hidden{opacity:0;pointer-events:none;}
+</style>
+</head>
+<body>
+<div id="ui">
+  <b>⛵ Mediterranean Cliffside Harbor</b><br>
+  <span class="dim">drag&nbsp;·&nbsp;orbit&nbsp;&nbsp;|&nbsp;&nbsp;scroll&nbsp;·&nbsp;zoom&nbsp;&nbsp;|&nbsp;&nbsp;H&nbsp;·&nbsp;hide UI&nbsp;&nbsp;|&nbsp;&nbsp;R&nbsp;·&nbsp;auto-orbit</span>
+</div>
+<script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+<script>
+"use strict";
+/* ============================== setup ============================== */
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x9fd9ef);
+scene.fog = new THREE.Fog(0xa8dcef, 150, 340);
+
+const camera = new THREE.PerspectiveCamera(52, innerWidth/innerHeight, 0.1, 600);
+
+scene.add(new THREE.HemisphereLight(0xcfeaff, 0x8a7a5a, 0.95));
+const sun = new THREE.DirectionalLight(0xfff1d0, 1.35);
+sun.position.set(60, 90, 40);
+scene.add(sun);
+scene.add(new THREE.AmbientLight(0xffffff, 0.18));
+
+/* sun disc */
+const sunDisc = new THREE.Mesh(
+  new THREE.SphereGeometry(9, 16, 16),
+  new THREE.MeshBasicMaterial({color:0xfff3b0, fog:false}));
+sunDisc.position.set(170, 150, -220);
+scene.add(sunDisc);
+
+/* ============================== rng ============================== */
+let seed = 20261206;
+function rnd(){ seed = (seed*1664525 + 1013904223) >>> 0; return seed/4294967296; }
+function ri(a,b){ return a + Math.floor(rnd()*(b-a+1)); }
+function pick(arr){ return arr[Math.floor(rnd()*arr.length)]; }
+
+/* ============================== terrain ============================== */
+/* terraced cliff: height depends on z (flat terraces), sides fall into sea */
+function terr(x,z){
+  if (z > 8) return -4;                       // open sea
+  let h;
+  if (z >= 5)  h = 2;                          // 5..8   harbor quay
+  else if (z >= 2)  h = 4;                     // 2..4   lower terrace
+  else if (z >= -1) h = 7;                     // -1..1  middle terrace
+  else if (z >= -5) h = 10;                    // -5..-2 upper terrace
+  else if (z >= -10)h = 13;                    // -10..-6 high terrace
+  else if (z >= -16)h = 16;                    // -16..-11 ridge
+  else h = 19;                                 // back plateau
+  const e = Math.max(0, Math.abs(x) - 24);     // headland falloff
+  h -= Math.floor(e * 1.1);
+  if (z <= 8 && Math.abs(x) > 34) h = -4;      // sea gaps at far sides
+  return Math.max(h, z >= 5 ? -4 : 1);
+}
+
+const vox = [];  // x,y,z,colorHex
+function V(x,y,z,c){ vox.push(x,y,z,c); }
+
+const C = {
+  sand:0xead9a8, sand2:0xdfc890,
+  rock:[0x9a8f7d,0x8d8272,0xa79b87,0x7f7466],
+  grass:0x8fbf6f, grass2:0x7fb060,
+  stone:0xcfc4ae, stone2:0xbdb29c,
+  wall:[0xf7e3c0,0xf6c8b8,0xfadfa0,0xcfe6e2,0xf2b9a0,0xfbeeda,0xe8d5ef,0xbcd9ea],
+  roof:[0xc65f3a,0xb5502f,0xd4724a,0xa84a2e],
+  door:0x6b4426, win:0x274156, shutter:[0x2e6f8e,0x3c7d5c,0x8a3d2e],
+  cypress:0x2f5d3a, cypress2:0x3a6f46,
+  trunk:0x7a5230, leaf:0x4d8a4a,
+};
+
+function shade(hex,f){ // multiply rgb by f
+  const r=Math.min(255,((hex>>16)&255)*f), g=Math.min(255,((hex>>8)&255)*f), b=Math.min(255,(hex&255)*f);
+  return (r<<16)|(g<<8)|b;
+}
+
+/* fill terrain columns */
+for (let x=-40; x<=40; x++){
+  for (let z=-40; z<=40; z++){
+    const h = terr(x,z);
+    if (h < 0) continue;
+    for (let y=0; y<=h; y++){
+      let c;
+      if (y===h){
+        c = (h<=2) ? (rnd()<.5?C.sand:C.sand2)
+                   : (rnd()<.28 ? (rnd()<.5?C.grass:C.grass2) : pick(C.stone2!==undefined?[0xc9bda6,0xc0b49d]:C.rock));
+      } else if (y===0){
+        c = 0x6f675a;
+      } else {
+        c = pick(C.rock);
+      }
+      V(x,y,z,shade(c, .94 + rnd()*.1));
+    }
+    /* beach voxels lapping the water */
+    if (h===2 && z>=7 && rnd()<.35) V(x,1,z,shade(C.sand,.97+rnd()*.05));
+  }
+}
+
+/* rocky headland spur (left) */
+for (let i=0;i<14;i++){
+  const x=-30-ri(0,3), z=6+ri(-2,4);
+  const h=ri(2,5);
+  for(let y=0;y<=h;y++) V(x+ri(-1,0),y,z+ri(-1,0),shade(pick(C.rock),.9+rnd()*.2));
+}
+/* lighthouse rock spur (right, in the sea) */
+const LH = {x:29, z:14};
+for (let dx=-3;dx<=3;dx++) for (let dz=-3;dz<=3;dz++){
+  const d = Math.sqrt(dx*dx+dz*dz);
+  if (d>3.4) continue;
+  const h = Math.max(0, Math.round(7 - d*1.9));
+  for (let y=0;y<=h;y++) V(LH.x+dx, y, LH.z+dz, shade(pick(C.rock), .85+rnd()*.25));
+}
+V(LH.x,7,LH.z,C.stone); V(LH.x+1,7,LH.z,C.stone); V(LH.x-1,7,LH.z,C.stone);
+V(LH.x,7,LH.z+1,C.stone); V(LH.x,7,LH.z-1,C.stone);
+
+/* ============================== buildings ============================== */
+function addHouse(x, z, w, d, wallH, wallC, roofC, opts={}){
+  const y0 = terr(x, z) + 1;                 // ground level (first free y)
+  const flat = opts.flat;
+  /* walls */
+  for (let y=0; y<wallH; y++){
+    for (let xx=0; xx<w; xx++) for (let zz=0; zz<d; zz++){
+      const edge = (xx===0||xx===w-1||zz===0||zz===d-1);
+      if (!edge) continue;
+      V(x+xx, y0+y, z+zz, shade(wallC, .93+rnd()*.1));
+    }
+  }
+  /* door + windows on the sea-facing (+z) wall */
+  const dz = z+d-1;
+  const doorX = x + Math.floor(w/2);
+  for (let y=0;y<2;y++) V(doorX, y0+y, dz, shade(C.door,.95+rnd()*.1));
+  V(doorX, y0+2, dz, shade(wallC,.8));
+  for (let wx=x+1; wx<x+w-1; wx++){
+    if (wx===doorX) continue;
+    if (rnd()<.75){
+      V(wx, y0+1, dz, C.win);
+      if (rnd()<.6){ V(wx- (wx>x? 1:0), y0+1, dz, shade(pick(C.shutter),.9+rnd()*.2)); }
+    }
+  }
+  /* side windows */
+  for (let y=1;y<wallH;y++){
+    for (let zz=z+1; zz<z+d-1; zz++){
+      if (rnd()<.3){ V(x, y0+y, zz, C.win); V(x+w-1, y0+y, zz, C.win); }
+    }
+  }
+  /* top slab */
+  if (flat){
+    for (let xx=-1; xx<=w; xx++) for (let zz=-1; zz<=d; zz++)
+      V(x+xx, y0+wallH, z+zz, shade(C.stone,.95+rnd()*.08));
+    /* railing */
+    for (let xx=-1; xx<=w; xx++){ V(x+xx, y0+wallH+1, z-1, C.stone2); V(x+xx, y0+wallH+1, z+d, C.stone2); }
+    for (let zz=-1; zz<=d; zz++){ V(x-1, y0+wallH+1, z+zz, C.stone2); V(x+w, y0+wallH+1, z+zz, C.stone2); }
+    if (rnd()<.7){ /* laundry line vibe: colorful cubes */
+      const lx = x+ri(0,w-1);
+      V(lx, y0+wallH+1, z+d, pick([0xe4574c,0x4c9be4,0xf0d24c,0xef8fb4]));
+    }
+  } else {
+    /* terracotta gabled roof along x, eaves overhang */
+    const half = Math.floor(w/2);
+    for (let r=0; r<=half; r++){
+      const yy = y0 + wallH + r;
+      const inset = r;
+      for (let xx=-1; xx<=w+inset; xx++){
+        const cx = xx;
+        if (cx < -1+0 || cx > w) {}
+        if (cx >= 0-inset+ (0) && false){}
+      }
+      /* roof spans full depth + 1 eave each side, shrinking width from both gables */
+      for (let zz=-1; zz<=d; zz++){
+        const x0 = x - 1 + inset, x1 = x + w - inset;
+        for (let xx=x0; xx<=x1; xx++) V(xx, yy, z+zz, shade(roofC, .9+rnd()*.15));
+      }
+    }
+    /* chimney */
+    if (rnd()<.65){
+      const chx = x + ri(1, Math.max(1,w-2));
+      const chTop = y0 + wallH + Math.floor(w/2) + 1;
+      for (let y=y0+wallH; y<=chTop; y++) V(chx, y, z+ri(1,d-2), shade(0xd8cbb2,.9+rnd()*.15));
+      V(chx, chTop+1, z+Math.floor(d/2), 0x9c4f35);
+    }
+  }
+}
+
+/* ---- quay front: cafés & boathouses ---- */
+addHouse(-22, 5, 5, 3, 3, 0xf6c8b8, C.roof[0]);
+addHouse( 14, 5, 5, 3, 3, 0xcfe6e2, C.roof[1]);
+addHouse( 22, 5, 4, 3, 3, 0xfadfa0, C.roof[2]);
+
+/* ---- lower terrace (y=4) ---- */
+addHouse(-20, 2, 4, 3, 4, 0xf7e3c0, C.roof[1]);
+addHouse(-13, 2, 5, 3, 4, 0xf2b9a0, C.roof[0], {flat:true});
+addHouse( -5, 2, 4, 3, 5, 0xfbeeda, C.roof[2]);
+addHouse(  4, 2, 4, 3, 4, 0xe8d5ef, C.roof[3]);
+addHouse( 12, 2, 5, 3, 4, 0xbcd9ea, C.roof[1], {flat:true});
+
+/* ---- middle terrace (y=7) ---- */
+addHouse(-22, -1, 4, 3, 4, 0xfadfa0, C.roof[0]);
+addHouse(-15, -1, 4, 3, 5, 0xf6c8b8, C.roof[2]);
+addHouse(  6, -1, 4, 3, 4, 0xcfe6e2, C.roof[3]);
+addHouse( 14, -1, 5, 3, 4, 0xf7e3c0, C.roof[1], {flat:true});
+addHouse( 22, -1, 4, 3, 4, 0xf2b9a0, C.roof[0]);
+
+/* ---- upper terrace (y=10): church ---- */
+function addChurch(x, z){
+  const y0 = terr(x,z)+1, w=7, d=5, wallH=6;
+  for (let y=0;y<wallH;y++)
+    for (let xx=0;xx<w;xx++) for (let zz=0;zz<d;zz++){
+      if (!(xx===0||xx===w-1||zz===0||zz===d-1)) continue;
+      V(x+xx, y0+y, z+zz, shade(0xf5efdd, .93+rnd()*.1));
+    }
+  /* big arched door */
+  const doorX=x+3, dz=z+d-1;
+  for (let y=0;y<3;y++) V(doorX,y0+y,dz,shade(0x5d3a1f,.95));
+  V(doorX,y0+3,dz,0xf5efdd);
+  /* rose window */
+  V(doorX, y0+4, dz, 0x3f6fae);
+  /* side windows */
+  for (let zz=z+1;zz<z+d-1;zz++){ V(x,y0+3,zz,0x3f6fae); V(x+w-1,y0+3,zz,0x3f6fae); }
+  /* blue dome */
+  const cy = y0+wallH;
+  for (let r=0;r<=2;r++){
+    const rr = 3-r;
+    for (let dx=-rr;dx<=rr;dx++) for (let dz2=-rr;dz2<=rr;dz2++){
+      if (dx*dx+dz2*dz2 > rr*rr+1) continue;
+      V(x+3+dx, cy+r, z+2+dz2, shade(0x3d7ec2,.92+rnd()*.12));
+    }
+  }
+  V(x+3, cy+3, z+2, 0xf0d24c); V(x+3, cy+4, z+2, 0xf0d24c);
+  /* bell tower */
+  const bx=x+w+1, bz=z;
+  for (let y=0;y<10;y++)
+    for (let xx=0;xx<3;xx++) for (let zz=0;zz<3;zz++){
+      if (!(xx===0||xx===2||zz===0||zz===2)) continue;
+      if (y>=7 && (xx===1&&zz===0)) continue;      // belfry opening
+      V(bx+xx, y0+y, bz+zz, shade(0xf5efdd,.9+rnd()*.12));
+    }
+  for (let xx=0;xx<3;xx++) for (let zz=0;zz<3;zz++) V(bx+xx, y0+10, bz+zz, 0xc65f3a);
+  V(bx+1, y0+8, bz+1, 0xf0d24c);
+  V(bx+1, y0+11, bz+1, 0xf0d24c); V(bx+1, y0+12, bz+1, 0xf0d24c);
+}
+addChurch(-8, -5);
+addHouse(-20, -4, 4, 3, 4, 0xfbeeda, C.roof[1]);
+addHouse(  8, -4, 4, 3, 5, 0xf6c8b8, C.roof[0]);
+addHouse( 16, -4, 4, 3, 4, 0xbcd9ea, C.roof[2]);
+
+/* ---- high terrace (y=13) ---- */
+addHouse(-18, -9, 4, 3, 4, 0xf2b9a0, C.roof[2]);
+addHouse(-10, -9, 5, 3, 4, 0xf7e3c0, C.roof[0], {flat:true});
+addHouse(  0, -9, 4, 3, 5, 0xcfe6e2, C.roof[1]);
+addHouse(  9, -9, 4, 3, 4, 0xe8d5ef, C.roof[3]);
+addHouse( 17, -9, 4, 3, 4, 0xfadfa0, C.roof[1]);
+
+/* ---- ridge & plateau ---- */
+addHouse( -6, -14, 5, 3, 4, 0xf6c8b8, C.roof[0], {flat:true});
+addHouse(  8, -14, 4, 3, 4, 0xfbeeda, C.roof[2]);
+/* lookout tower on the back plateau */
+(function tower(x,z){
+  const y0=terr(x,z)+1;
+  for (let y=0;y<9;y++)
+    for (let xx=0;xx<3;xx++) for (let zz=0;zz<3;zz++){
+      if (!(xx===0||xx===2||zz===0||zz===2)) continue;
+      if (y===8 && xx===1 && zz===0) continue;
+      V(x+xx, y0+y, z+zz, shade(pick([0xd9cbb0,0xcfc0a4]),.92+rnd()*.12));
+    }
+  for (let xx=-1;xx<=3;xx++) for (let zz=-1;zz<=3;zz++) V(x+xx, y0+9, z+zz, C.roof[0]);
+  V(x+1, y0+10, z+1, 0x8a3d2e);
+})(0, -20);
+
+/* ============================== stairs ============================== */
+function stairs(x, zA, yA, zB, yB){
+  const n = Math.abs(yB-yA)*2;
+  for (let i=0;i<=n;i++){
+    const t=i/n;
+    const z = Math.round(zA + (zB-zA)*t);
+    const y = Math.round(yA + (yB-yA)*t);
+    V(x, y, z, shade(C.stone,.9+rnd()*.12));
+    if (i%4===0){ V(x-1, y, z, shade(C.stone2,.9+rnd()*.1)); }  // low wall side
+  }
+}
+stairs(-24, 6, 3, 3, 5);      // quay → lower terrace
+stairs( 20, 6, 3, 3, 5);      // quay → lower terrace (east)
+stairs(-17, 3, 5, -1, 8);     // lower → middle
+stairs(  2, 3, 5, -1, 8);     // lower → middle (plaza)
+stairs(-21, 0, 8, -4, 11);    // middle → upper
+stairs( 12, 0, 8, -4, 11);    // middle → upper
+stairs(-14, -5, 11, -9, 14);  // upper → high
+stairs(  5, -5, 11, -9, 14);  // upper → high
+stairs(-2, -10, 14, -14, 17); // high → ridge
+stairs( 14, -10, 14, -14, 17);
+
+/* plaza paving near church */
+for (let x=-2;x<=4;x++) for (let z=-3;z<=-1;z++) if (terr(x,z)===10) V(x, 10, z, shade(0xd8ccb4,.95+rnd()*.08));
+
+/* ============================== vegetation ============================== */
+function cypress(x,z){
+  const y0=terr(x,z)+1; const h=ri(5,8);
+  for (let y=0;y<h;y++){
+    const c = rnd()<.5?C.cypress:C.cypress2;
+    const r = (y<1||y>h-3)?1: (rnd()<.5?1:2);
+    for (let dx=-r;dx<=r;dx++) for (let dz=-r;dz<=r;dz++)
+      if (Math.abs(dx)+Math.abs(dz)<=r+ (r>1?1:0)) V(x+dx,y0+y,z+dz,shade(c,.88+rnd()*.2));
+  }
+}
+function palm(x,z){
+  const y0=terr(x,z)+1; const h=ri(5,7);
+  for (let y=0;y<h;y++) V(x + (y>h-3?1:0), y0+y, z, shade(C.trunk,.9+rnd()*.15));
+  const tx=x+1, ty=y0+h;
+  for (let d=0;d<6;d++){
+    const a=d/6*Math.PI*2;
+    for (let s=1;s<=3;s++)
+      V(tx+Math.round(Math.cos(a)*s), ty - Math.floor(s*s/4), z+Math.round(Math.sin(a)*s), shade(C.leaf,.85+rnd()*.25));
+  }
+  V(tx,ty+1,z,C.leaf); V(tx,ty,z,C.trunk);
+}
+for (let i=0;i<26;i++){
+  const x=ri(-23,23), z=ri(-19,3);
+  const h=terr(x,z);
+  if (h>=4) cypress(x,z);
+}
+palm(-10,6); palm(6,6); palm(19,7); palm(-27,6); palm(25,6);
+for (let i=0;i<10;i++){ const x=ri(-22,22), z=ri(-19,-11); if(terr(x,z)>=13) cypress(x,z); }
+
+/* ============================== lighthouse ============================== */
+const lhGroup = new THREE.Group();
+(function lighthouse(){
+  const white=new THREE.MeshLambertMaterial({color:0xf4f1e8});
+  const red  =new THREE.MeshLambertMaterial({color:0xc94f3d});
+  const dark =new THREE.MeshLambertMaterial({color:0x2b2f36});
+  const glass=new THREE.MeshLambertMaterial({color:0xffe9a0, emissive:0xffcf5e, emissiveIntensity:1.2});
+  const bx=LH.x, by=8, bz=LH.z;
+  for (let y=0;y<9;y++){
+    const m = (y>=3&&y<=4)||(y>=7)?red:white;
+    const g = new THREE.BoxGeometry(3 - (y>6?0.8:0), 1, 3 - (y>6?0.8:0));
+    const b = new THREE.Mesh(g, m);
+    b.position.set(bx, by+y+0.5, bz);
+    lhGroup.add(b);
+  }
+  const gallery = new THREE.Mesh(new THREE.BoxGeometry(3.6,.5,3.6), dark);
+  gallery.position.set(bx, by+9.5, bz); lhGroup.add(gallery);
+  const lamp = new THREE.Mesh(new THREE.BoxGeometry(1.8,1.8,1.8), glass);
+  lamp.position.set(bx, by+10.7, bz); lhGroup.add(lamp);
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(2.2,.7,2.2), red);
+  cap.position.set(bx, by+11.9, bz); lhGroup.add(cap);
+  /* rotating beams */
+  const beamMat = new THREE.MeshBasicMaterial({color:0xffe28a, transparent:true, opacity:.28, depthWrite:false});
+  const beamGeo = new THREE.BoxGeometry(26,.9,.9);
+  const beam1 = new THREE.Mesh(beamGeo, beamMat); beam1.position.set(13,0,0);
+  const beam2 = new THREE.Mesh(beamGeo, beamMat); beam2.position.set(-13,0,0);
+  const beamPivot = new THREE.Group();
+  beamPivot.add(beam1); beamPivot.add(beam2);
+  beamPivot.position.set(bx, by+10.7, bz);
+  lhGroup.add(beamPivot);
+  lhGroup.userData.beam = beamPivot;
+  scene.add(lhGroup);
+})();
+
+/* ============================== boats ============================== */
+const boats = [];
+function makeBoat(x, z, s, sailColor){
+  const g = new THREE.Group();
+  const hullC = pick([0x7a4a2b,0x2e5d8e,0xf0ede2,0x8e2e2e]);
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(4*s,.9*s,1.8*s), new THREE.MeshLambertMaterial({color:hullC}));
+  hull.position.y=.45*s; g.add(hull);
+  const bow = new THREE.Mesh(new THREE.BoxGeometry(1*s,.7*s,1.2*s), new THREE.MeshLambertMaterial({color:shade(hullC,.85)}));
+  bow.position.set(2.3*s,.4*s,0); g.add(bow);
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(3.6*s,.2*s,1.4*s), new THREE.MeshLambertMaterial({color:0xd9b98a}));
+  deck.position.y=.95*s; g.add(deck);
+  const mast = new THREE.Mesh(new THREE.BoxGeometry(.18*s,4.4*s,.18*s), new THREE.MeshLambertMaterial({color:0x5d3a1f}));
+  mast.position.set(-.2*s,3.1*s,0); g.add(mast);
+  /* stepped voxel sail */
+  const sm = new THREE.MeshLambertMaterial({color:sailColor});
+  for (let r=0;r<5;r++){
+    const wdt=(5-r)*.55*s;
+    const sail = new THREE.Mesh(new THREE.BoxGeometry(wdt,.5*s,.08*s), sm);
+    sail.position.set(-.2*s + wdt/2 + .1*s, (1.6+r*.55)*s, 0);
+    g.add(sail);
+  }
+  const flag = new THREE.Mesh(new THREE.BoxGeometry(.7*s,.35*s,.05*s), new THREE.MeshLambertMaterial({color:0xe4574c}));
+  flag.position.set(.2*s,5.3*s,0); g.add(flag);
+  g.position.set(x, 0, z);
+  g.userData = {phase: rnd()*6.28, x, z};
+  scene.add(g); boats.push(g);
+}
+makeBoat(-14, 14, 1.0, 0xf5f0e0);
+makeBoat( -2, 19, 1.25, 0xf0e6cc);
+makeBoat( 10, 13, 0.9, 0xe8dcc0);
+makeBoat( 20, 22, 1.1, 0xf5f0e0);
+makeBoat(-26, 20, 0.85, 0xdcd2b8);
+makeBoat( 2, 27, 1.4, 0xf2ead6);
+
+/* ============================== water ============================== */
+const W = {x0:-70,x1:70,z0:5,z1:66};
+const waterCells=[];
+for (let x=W.x0;x<=W.x1;x++) for (let z=W.z0;z<=W.z1;z++){
+  if (terr(x,z) >= 0) continue;                       // skip land
+  /* distance-to-shore tint: turquoise near, deep blue far */
+  let near=false;
+  for (let dx=-2;dx<=2&&!near;dx++) for (let dz=-2;dz<=2&&!near;dz++){
+    const lx=x+dx, lz=z+dz;
+    if (lx>W.x1||lx<W.x0||lz>W.z1||lz<W.z0){ if (terr(Math.min(Math.max(lx,W.x0),W.x1), Math.min(Math.max(lz,W.z0),W.z1))>=0) near=true; }
+    else if (terr(lx,lz)>=0) near=true;
+  }
+  const deep = new THREE.Color(0x1f7fb8), shallow = new THREE.Color(0x4fd8cf), foam = new THREE.Color(0xbdf3ec);
+  let c = shallow.clone().lerp(deep, Math.min(1, (z-W.z0)/34) * (near?0.35:1));
+  if (near && rnd()<.4) c = foam;
+  waterCells.push({x,z,c});
+}
+const wGeo = new THREE.BoxGeometry(1,.8,1);
+const wMat = new THREE.MeshLambertMaterial({color:0xffffff});
+const water = new THREE.InstancedMesh(wGeo, wMat, waterCells.length);
+{
+  const m=new THREE.Matrix4(), col=new THREE.Color();
+  waterCells.forEach((wv,i)=>{
+    m.setPosition(wv.x, .4, wv.z);
+    water.setMatrixAt(i,m);
+    water.setColorAt(i, wv.c);
+  });
+}
+scene.add(water);
+
+/* ============================== bake static voxels ============================== */
+const n = vox.length/4;
+const vGeo = new THREE.BoxGeometry(1,1,1);
+const vMat = new THREE.MeshLambertMaterial({color:0xffffff});
+const town = new THREE.InstancedMesh(vGeo, vMat, n);
+{
+  const m=new THREE.Matrix4(), col=new THREE.Color();
+  for (let i=0;i<n;i++){
+    m.setPosition(vox[i*4], vox[i*4+1], vox[i*4+2]);
+    town.setMatrixAt(i,m);
+    col.setHex(vox[i*4+3]);
+    town.setColorAt(i,col);
+  }
+}
+scene.add(town);
+window.__voxelCount = n + waterCells.length;
+
+/* ============================== clouds ============================== */
+const clouds=[];
+{
+  const cm=new THREE.MeshLambertMaterial({color:0xffffff, transparent:true, opacity:.92});
+  for (let i=0;i<7;i++){
+    const g=new THREE.Group();
+    const parts=ri(4,8);
+    for (let p=0;p<parts;p++){
+      const b=new THREE.Mesh(new THREE.BoxGeometry(ri(3,8),ri(1.5,3),ri(3,6)),cm);
+      b.position.set(ri(-6,6),ri(-1,1),ri(-3,3));
+      g.add(b);
+    }
+    g.position.set(ri(-120,120), ri(34,52), ri(-90,30));
+    g.userData.spd = .5+rnd()*1.2;
+    scene.add(g); clouds.push(g);
+  }
+}
+
+/* ============================== camera controls ============================== */
+const target = new THREE.Vector3(0, 8, 2);
+let camTheta = Math.PI*0.16, camPhi = 0.52, camDist = 96;
+let autoOrbit = true, dragging=false, px=0, py=0;
+function applyCam(){
+  camPhi = Math.max(.08, Math.min(1.35, camPhi));
+  camDist = Math.max(24, Math.min(190, camDist));
+  camera.position.set(
+    target.x + camDist*Math.cos(camPhi)*Math.sin(camTheta),
+    target.y + camDist*Math.sin(camPhi),
+    target.z + camDist*Math.cos(camPhi)*Math.cos(camTheta));
+  camera.lookAt(target);
+}
+addEventListener('pointerdown', e=>{dragging=true;autoOrbit=false;px=e.clientX;py=e.clientY;});
+addEventListener('pointermove', e=>{
+  if(!dragging) return;
+  camTheta -= (e.clientX-px)*.005;
+  camPhi   += (e.clientY-py)*.004;
+  px=e.clientX; py=e.clientY;
+});
+addEventListener('pointerup', ()=>dragging=false);
+addEventListener('wheel', e=>{ camDist += e.deltaY*.05; }, {passive:true});
+addEventListener('keydown', e=>{
+  const k=e.key.toLowerCase();
+  if (k==='h') document.getElementById('ui').classList.toggle('hidden');
+  if (k==='r') autoOrbit=!autoOrbit;
+});
+addEventListener('resize', ()=>{
+  camera.aspect=innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+applyCam();
+
+/* ============================== animate ============================== */
+const wm=new THREE.Matrix4();
+const clock=new THREE.Clock();
+function tick(){
+  requestAnimationFrame(tick);
+  const t=clock.getElapsedTime();
+  if (autoOrbit && !dragging) camTheta += .0016;
+  applyCam();
+  /* waves */
+  for (let i=0;i<waterCells.length;i++){
+    const wv=waterCells[i];
+    const y = .4 + Math.sin(t*1.4 + wv.x*.45 + wv.z*.3)*.16 + Math.cos(t*1.1 + wv.z*.55)*.12;
+    wm.setPosition(wv.x, y, wv.z);
+    water.setMatrixAt(i,wm);
+  }
+  water.instanceMatrix.needsUpdate = true;
+  /* boats bob */
+  for (const b of boats){
+    const p=b.userData.phase;
+    b.position.y = Math.sin(t*1.3+p)*.22;
+    b.rotation.z = Math.sin(t*1.1+p)*.045;
+    b.rotation.x = Math.cos(t*.9+p)*.03;
+    b.position.x = b.userData.x + Math.sin(t*.22+p)*1.6;
+    b.position.z = b.userData.z + Math.cos(t*.18+p)*1.2;
+  }
+  /* lighthouse beam */
+  lhGroup.userData.beam.rotation.y = t*.9;
+  /* clouds drift */
+  for (const c of clouds){
+    c.position.x += c.userData.spd*.03;
+    if (c.position.x>140) c.position.x=-140;
+  }
+  renderer.render(scene,camera);
+}
+tick();
+</script>
+</body>
+</html>
