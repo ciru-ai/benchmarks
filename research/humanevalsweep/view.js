@@ -186,7 +186,7 @@ export function initView(handlers, defaults = {}) {
   });
   $('start').addEventListener('click', () => handlers.start(configs.map(c => ({...c,extra:{...c.extra}}))));
   $('stop').addEventListener('click', () => handlers.stop());
-  $('share').addEventListener('click', () => handlers.share());
+  $('share').addEventListener('click', () => handlers.share(configs));
   $('export').addEventListener('click', () => handlers.exportRun());
   render({status:'ready'}, {});
 }

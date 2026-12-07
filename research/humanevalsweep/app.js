@@ -12,7 +12,7 @@ const watch = watchId !== null || record !== null;
 let displayed = {status:'ready',racers:[],total:164,elapsedMs:0,feed:[]};
 let race = null, host = null, lastPublished = false, starting = false, preparation = 0;
 let taskNames = [], featured = [], stale = false, watchTime = 0, lastUpdate = 0, link = null;
-let timer, broadcasting = false;
+let timer, broadcasting = false, lobby = null;
 const broadcastWarnings = new Set();
 const gateway = watch ? null : await localGateway();
 const tasksPromise = fetch('./tasks.json').then(async r=>{
@@ -28,7 +28,7 @@ fetch('./featured.json',{cache:'no-cache'}).then(r=>r.ok ? r.json() : []).then(d
 
 function draw() {
   render(displayed,{watch,stale,taskNames,featured,gateway:gateway?.upstream,
-    shareReady:!!link && (watch || lastPublished),canExport:watch ? !!lastUpdate : !!race && !starting});
+    shareReady:(!watch && displayed.status==='ready') || (!!link && (watch || lastPublished)),canExport:watch ? !!lastUpdate : !!race && !starting});
 }
 function refresh() { if (race) displayed = race.snapshot(); draw(); }
 async function broadcast(target, snapshot) {
@@ -51,11 +51,12 @@ async function start(inputs) {
   if (!inputs.length || inputs.length>16) {notice('Choose between one and 16 racers.');return;}
   clearInterval(timer);
   const mine=++preparation;
+  const reserved=lobby; lobby=null;
   starting=true;race=null;host=null;link=null;lastPublished=false;
   notice('Loading the Python grader before starting the clock…');
   displayed={status:'preparing',racers:[],elapsedMs:0,total:164,feed:[]};draw();
   try {
-    const [tasks, , writer]=await Promise.all([tasksPromise,prepareGrader(),publisher()]);
+    const [tasks, , writer]=await Promise.all([tasksPromise,prepareGrader(),reserved || publisher()]);
     if (mine!==preparation) return;
     host=writer;link=writer.url;
     document.getElementById('share').dataset.watchUrl=link;
@@ -106,7 +107,19 @@ function stop() {
     notice('Preparation stopped.');draw();
   } else race?.stop();
 }
-async function share() {
+async function share(configs) {
+  if (!watch && !starting && displayed.status==='ready') {
+    try {
+      const racers=configs.map(normalizeRacer).map(r=>({name:r.name,model:r.model,slots:r.slots,
+        status:'preparing',elapsedMs:0,states:Array(164).fill('q'),tokens:0,tps:null,avgTps:null,
+        generationMs:0,received:0,metered:0}));
+      lobby ??= publisher();
+      const writer=await lobby;
+      host=writer;link=writer.url;
+      document.getElementById('share').dataset.watchUrl=link;
+      if (!await broadcast(writer,{status:'preparing',total:164,elapsedMs:0,racers,feed:[]})) return;
+    } catch(e) {return notice(e.message);}
+  }
   if (!link) return;
   try { await navigator.clipboard.writeText(link);notice('Spectator link copied.'); }
   catch {notice(link);}
@@ -138,7 +151,7 @@ async function startWatching() {
         displayed=update.snapshot;
         lastUpdate=update.seq;watchTime=update.updatedAt;
       }
-      stale=Date.now()-watchTime>12000;
+      stale=displayed.status==='running' && Date.now()-watchTime>12000;
       notice(stale && displayed.status==='running' ? 'Waiting for the host to publish another update.' : '');
       draw();
       if (['completed','error','stopped'].includes(displayed.status)) return;
