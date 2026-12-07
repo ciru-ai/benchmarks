@@ -58,7 +58,9 @@ export default async function handler(req,res) {
       if (!Number.isSafeInteger(seq) || seq<1) throw Error();
       snapshot = publicSnapshot(update.snapshot);
     } catch { return res.status(400).json({error:'Invalid race update.'}); }
-    const prior = await get(pathname,{access:'private',useCache:false});
+    // A compressed representation carries a weak ETag. Blob conditional writes
+    // need the strong ETag for the underlying bytes.
+    const prior = await get(pathname,{access:'private',useCache:false,headers:{'Accept-Encoding':'identity'}});
     const previous = prior ? await new Response(prior.stream).json() : null;
     if (previous && (previous.seq >= seq || terminal.has(previous.snapshot.status))) return res.status(200).json({seq:previous.seq});
     const updatedAt = Date.now();
