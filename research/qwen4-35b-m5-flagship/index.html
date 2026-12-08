@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#080808">
   <title>Qwen4 35B W8 Flagship vs. FIT8 | Ciru Inference Lab</title>
-  <meta name="description" content="Ciru RCS on one Apple M5 Ultra reached 18,131 tok/s in the Qwen4 35B W8 GPU prefill profiler and 596.1 tok/s across 16 HTTP clients without drafting. Compare the measurements with the supplied FIT8 results.">
+  <meta name="description" content="Ciru RCS (4c3e64d + 1207 MTP) on one Apple M5 Ultra reached 18,131 tok/s in 4K GPU prefill, 1,029.7 tok/s batch-16 GPU decode, 728.4 tok/s across 16 HTTP clients, and 262.5 tok/s single-client code with 1207 MTP. Compare with FIT8.">
   <link rel="canonical" href="https://llm.ciru.ai/research/qwen4-35b-m5-flagship/">
   <link rel="icon" href="../ccglogo.png" type="image/png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -35,7 +35,7 @@
 
     <dl class="highlights">
       <div><dt>4,096-token GPU prefill</dt><dd>18,131.1<span>tok/s</span></dd></div>
-      <div><dt>16-client HTTP decode · warm prefix</dt><dd>596.1<span>tok/s</span></dd></div>
+      <div><dt>16-client HTTP decode · warm prefix</dt><dd>728.4<span>tok/s</span></dd></div>
       <div><dt>BF16 top choice in W8 top five</dt><dd>384<span>/ 384 positions</span></dd></div>
     </dl>
 
@@ -62,15 +62,15 @@
         <figure>
           <figcaption><strong>Decode at batch or concurrency 16</strong><span>Aggregate output tokens per second · drafting off</span></figcaption>
           <ul class="bars">
-            <li class="gpu" style="--bar:91.225%"><span>Ciru W8 · GPU step, batch 16</span><b>729.8</b></li>
-            <li class="ciru" style="--bar:74.5125%"><span>Ciru W8 · HTTP, warm prefix</span><b>596.1</b></li>
-            <li class="fit" style="--bar:64.5%"><span>FIT8 · Bit Locked</span><b>516</b></li>
-            <li class="oracle" style="--bar:32.375%"><span>FIT8 reference · BF16</span><b>259</b></li>
+            <li class="gpu" style="--bar:85.8083%"><span>Ciru W8 · GPU step, batch 16</span><b>1,029.7</b></li>
+            <li class="ciru" style="--bar:60.7%"><span>Ciru W8 · HTTP, warm prefix</span><b>728.4</b></li>
+            <li class="fit" style="--bar:43%"><span>FIT8 · Bit Locked</span><b>516</b></li>
+            <li class="oracle" style="--bar:21.5833%"><span>FIT8 reference · BF16</span><b>259</b></li>
           </ul>
-          <div class="scale" aria-hidden="true"><span>0</span><span>400</span><span>800</span></div>
+          <div class="scale" aria-hidden="true"><span>0</span><span>600</span><span>1,200</span></div>
         </figure>
       </div>
-      <p class="note">FIT8’s reported prefill sits between Ciru’s GPU and HTTP rates. The Ciru GPU decode figure times a synthetic 16-sequence step recorded during tuning. The HTTP figure covers 4,096 tokens in 6.87 seconds across 16 client requests after a warmup for their shared system prefix. The supplied FIT8 summary gives rates for its M5 Ultra experiment and leaves the request details and timing boundaries unspecified.</p>
+      <p class="note">FIT8’s reported prefill sits between Ciru’s GPU and HTTP rates. The Ciru GPU decode figure times a synthetic 16-sequence step recorded during tuning. With Wave D1–D3 W8 decode optimizations (<code>4c3e64d</code>: flat expert-major indirect W8 MoE decode + 4-SG W8A8 NAX), the synthetic batch-16 GPU step rose from 729.8 to <strong>1,029.7 tok/s</strong> (+41.1%, 2.00× FIT8 Bit Locked), and the 16-client warm-prefix HTTP run emitted 4,096 tokens in <strong>5.623 seconds</strong> (<strong>728.4 tok/s</strong>, +22.2% over the initial <code>56c837c</code> 596.1 tok/s build and +41.2% above FIT8 Bit Locked; 715.9 tok/s in the <code>4c3e64d</code> plain qualification). The supplied FIT8 summary gives rates for its M5 Ultra experiment and leaves the request details and timing boundaries unspecified.</p>
     </section>
 
     <section id="serving" class="panel" aria-labelledby="serving-title">
@@ -96,7 +96,7 @@
           <tbody>
             <tr><th scope="row">Short prompt</th><td>Off</td><td class="num">1</td><td class="num">200</td><td class="num">1.368 s</td><td class="num">146.2</td></tr>
             <tr><th scope="row">192 tokens per client, uncached</th><td>Off</td><td class="num">16</td><td class="num">3,072</td><td class="num">5.656 s</td><td class="num">543.1</td></tr>
-            <tr><th scope="row">256 tokens per client, warm prefix</th><td>Off</td><td class="num">16</td><td class="num">4,096</td><td class="num">6.87 s</td><td class="num accent">596.1</td></tr>
+            <tr><th scope="row">256 tokens per client, warm prefix (<code>4c3e64d</code>)</th><td>Off</td><td class="num">16</td><td class="num">4,096</td><td class="num">5.623 s</td><td class="num accent">728.4</td></tr>
             <tr><th scope="row">Code</th><td>MTP-3</td><td class="num">1</td><td class="num">256</td><td class="num">1.406 s</td><td class="num">182.1</td></tr>
             <tr><th scope="row">JSON</th><td>MTP-3</td><td class="num">1</td><td class="num">256</td><td class="num">1.046 s</td><td class="num">244.7</td></tr>
             <tr><th scope="row">Prose</th><td>MTP-3</td><td class="num">1</td><td class="num">256</td><td class="num">1.512 s</td><td class="num">169.3</td></tr>
@@ -171,7 +171,7 @@
       <h2 id="setup-title">Build, memory and validation</h2>
       <p>Ciru tested one 80-core GPU Apple M5 Ultra Mac Studio with 512 GiB of unified memory. The build uses W8 weights across all 40 trunk layers, pair-interleaved MoE weights, Q8 per-layer embeddings, a 48,000-token draft shortlist and BF16 KV. The engine runs on Metal 4.1.</p>
       <dl class="specs">
-        <div><dt>Engine revision</dt><dd><code>56c837c</code></dd></div>
+        <div><dt>Engine revision</dt><dd><code>4c3e64d</code> (Wave D1–D3, 71/71 kernel tests; baseline <code>56c837c</code>)</dd></div>
         <div><dt>Weight package</dt><dd>54.35 GiB</dd></div>
         <div><dt>Native text load</dt><dd>4.62 s · 53.75 GiB RSS</dd></div>
         <div><dt>HTTP worker at ready</dt><dd>61.72 GiB RSS · 262,144-token shared KV pool</dd></div>
