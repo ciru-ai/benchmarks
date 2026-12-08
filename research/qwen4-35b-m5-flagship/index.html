@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080808">
+  <title>Qwen4 35B W8 Flagship vs. FIT8 | Ciru Inference Lab</title>
+  <meta name="description" content="Ciru RCS on one Apple M5 Ultra reached 18,131 tok/s in the Qwen4 35B W8 GPU prefill profiler and 596.1 tok/s across 16 HTTP clients without drafting. Compare the measurements with the supplied FIT8 results.">
+  <link rel="canonical" href="https://llm.ciru.ai/research/qwen4-35b-m5-flagship/">
+  <link rel="icon" href="../ccglogo.png" type="image/png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&amp;family=Space+Grotesk:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="report.css">
+</head>
+<body>
+  <header class="masthead wrap">
+    <a class="brand" href="../">
+      <img src="../ccglogo.png" alt="" width="32" height="32">
+      Ciru Inference Lab
+    </a>
+    <a class="back" href="../">Research index</a>
+  </header>
+
+  <main class="wrap">
+    <div class="hero">
+      <p class="eyebrow">Apple M5 Ultra <span></span> 7 December 2026</p>
+      <h1>Qwen4 35B W8 Flagship</h1>
+      <p class="lede">GPU prefill, HTTP serving and BF16 fidelity for Ciru RCS on one M5 Ultra, alongside the supplied FIT8 results.</p>
+      <div class="actions">
+        <a class="primary" href="#comparison">Compare with FIT8</a>
+        <a href="results.json" download>Download benchmark data</a>
+      </div>
+    </div>
+
+    <dl class="highlights">
+      <div><dt>4,096-token GPU prefill</dt><dd>18,131.1<span>tok/s</span></dd></div>
+      <div><dt>16-client HTTP decode · warm prefix</dt><dd>596.1<span>tok/s</span></dd></div>
+      <div><dt>BF16 top choice in W8 top five</dt><dd>384<span>/ 384 positions</span></dd></div>
+    </dl>
+
+    <nav class="contents" aria-label="Report sections">
+      <a href="#comparison">FIT8 comparison</a>
+      <a href="#serving">Serving measurements</a>
+      <a href="#quality">Quality</a>
+      <a href="#setup">Build and setup</a>
+    </nav>
+
+    <section id="comparison" class="panel" aria-labelledby="comparison-title">
+      <h2 id="comparison-title">Ciru and FIT8 throughput</h2>
+      <p>The FIT8 reference reports 4K prefill for <strong>Flash Forge</strong> and 16-client decode for <strong>Bit Locked</strong>. Ciru measured synthetic GPU workload timing and end-to-end HTTP request time.</p>
+      <div class="plots">
+        <figure>
+          <figcaption><strong>4K prompt processing</strong><span>Input tokens per second</span></figcaption>
+          <ul class="bars">
+            <li class="gpu" style="--bar:90.6555%"><span>Ciru W8 · GPU profile</span><b>18,131.1</b></li>
+            <li class="fit" style="--bar:88.765%"><span>FIT8 · Flash Forge</span><b>17,753</b></li>
+            <li class="ciru" style="--bar:82.9325%"><span>Ciru W8 · HTTP, 4,052 tokens</span><b>16,586.5</b></li>
+          </ul>
+          <div class="scale" aria-hidden="true"><span>0</span><span>10,000</span><span>20,000</span></div>
+        </figure>
+        <figure>
+          <figcaption><strong>Decode at batch or concurrency 16</strong><span>Aggregate output tokens per second · drafting off</span></figcaption>
+          <ul class="bars">
+            <li class="gpu" style="--bar:91.225%"><span>Ciru W8 · GPU step, batch 16</span><b>729.8</b></li>
+            <li class="ciru" style="--bar:74.5125%"><span>Ciru W8 · HTTP, warm prefix</span><b>596.1</b></li>
+            <li class="fit" style="--bar:64.5%"><span>FIT8 · Bit Locked</span><b>516</b></li>
+            <li class="oracle" style="--bar:32.375%"><span>FIT8 reference · BF16</span><b>259</b></li>
+          </ul>
+          <div class="scale" aria-hidden="true"><span>0</span><span>400</span><span>800</span></div>
+        </figure>
+      </div>
+      <p class="note">FIT8’s reported prefill sits between Ciru’s GPU and HTTP rates. The Ciru GPU decode figure times a synthetic 16-sequence step recorded during tuning. The HTTP figure covers 4,096 tokens in 6.87 seconds across 16 client requests after a warmup for their shared system prefix. The supplied FIT8 summary gives rates for its M5 Ultra experiment and leaves the request details and timing boundaries unspecified.</p>
+    </section>
+
+    <section id="serving" class="panel" aria-labelledby="serving-title">
+      <h2 id="serving-title">Ciru HTTP serving measurements</h2>
+      <h3>Uncached prefill</h3>
+      <p>One output token per prompt, greedy decoding, and zero cached prompt tokens. The HTTP rate divides input tokens by total client time for the request. Engine TTFT measures time to first token inside the server.</p>
+      <div class="table-scroll" role="region" tabindex="0" aria-label="Uncached prefill results">
+        <table>
+          <thead><tr><th scope="col">Input tokens</th><th scope="col" class="num">Engine TTFT</th><th scope="col" class="num">HTTP time</th><th scope="col" class="num">HTTP tok/s</th></tr></thead>
+          <tbody>
+            <tr><th scope="row" class="num">4,052</th><td class="num">0.233 s</td><td class="num">0.244 s</td><td class="num accent">16,586.5</td></tr>
+            <tr><th scope="row" class="num">16,041</th><td class="num">1.045 s</td><td class="num">1.061 s</td><td class="num accent">15,112.7</td></tr>
+            <tr><th scope="row" class="num">32,025</th><td class="num">2.203 s</td><td class="num">2.234 s</td><td class="num accent">14,336.8</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>Generation and concurrency</h3>
+      <p>All rows count emitted tokens over client wall time. The three hybrid single-client workloads use MTP depth 3.</p>
+      <div class="table-scroll" role="region" tabindex="0" aria-label="Generation and concurrency results">
+        <table>
+          <thead><tr><th scope="col">Workload</th><th scope="col">Drafting</th><th scope="col" class="num">Clients</th><th scope="col" class="num">Output tokens</th><th scope="col" class="num">Wall time</th><th scope="col" class="num">Output tok/s</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Short prompt</th><td>Off</td><td class="num">1</td><td class="num">200</td><td class="num">1.368 s</td><td class="num">146.2</td></tr>
+            <tr><th scope="row">192 tokens per client, uncached</th><td>Off</td><td class="num">16</td><td class="num">3,072</td><td class="num">5.656 s</td><td class="num">543.1</td></tr>
+            <tr><th scope="row">256 tokens per client, warm prefix</th><td>Off</td><td class="num">16</td><td class="num">4,096</td><td class="num">6.87 s</td><td class="num accent">596.1</td></tr>
+            <tr><th scope="row">Code</th><td>MTP-3</td><td class="num">1</td><td class="num">256</td><td class="num">1.406 s</td><td class="num">182.1</td></tr>
+            <tr><th scope="row">JSON</th><td>MTP-3</td><td class="num">1</td><td class="num">256</td><td class="num">1.046 s</td><td class="num">244.7</td></tr>
+            <tr><th scope="row">Prose</th><td>MTP-3</td><td class="num">1</td><td class="num">256</td><td class="num">1.512 s</td><td class="num">169.3</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">The short plain request measured 150.9 tok/s inside the engine after first-token latency. A separate hybrid qualification measured 109.1, 240.8 and 311.2 aggregate tok/s at 1, 4 and 8 clients, respectively.</p>
+    </section>
+
+    <section id="quality" class="panel" aria-labelledby="quality-title">
+      <h2 id="quality-title">Quality against BF16</h2>
+      <div class="quality-grid">
+        <div>
+          <h3>Ciru W8 on held-out sequences</h3>
+          <p>Perplexity covers 1,648 teacher-forced next tokens across 12 held-out sequences. Agreement and KL divergence use 384 logit positions from their tails.</p>
+          <div class="table-scroll" role="region" tabindex="0" aria-label="Ciru W8 fidelity results">
+            <table>
+              <thead><tr><th scope="col">Measurement</th><th scope="col" class="num">Result</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">W8 perplexity</th><td class="num">7.036567</td></tr>
+                <tr><th scope="row">BF16 reference perplexity</th><td class="num">7.079055</td></tr>
+                <tr><th scope="row">Top-1 agreement</th><td class="num">94.79%</td></tr>
+                <tr><th scope="row">BF16 top token in W8 top five</th><td class="num accent">100% (384/384)</td></tr>
+                <tr><th scope="row">Mean / median KL divergence</th><td class="num">0.04520 / 0.00438</td></tr>
+                <tr><th scope="row">95th-percentile KL divergence</th><td class="num">0.18400</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div>
+          <h3>FIT8 on 305 tasks and WikiText-2</h3>
+          <p>The supplied experiment held the engine, tokenizer and chat template constant across its three runs, with temperature zero and drafting disabled. Perplexity uses 65,536 WikiText-2 tokens.</p>
+          <div class="table-scroll" role="region" tabindex="0" aria-label="FIT8 quality results">
+            <table>
+              <thead><tr><th scope="col">Preset</th><th scope="col" class="num">Tasks passed</th><th scope="col" class="num">IQ Index</th><th scope="col" class="num">Perplexity</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">BF16 · Bit Locked</th><td class="num">249/305</td><td class="num">75.18</td><td class="num">4.3486</td></tr>
+                <tr><th scope="row">FIT8 · Bit Locked</th><td class="num">249/305</td><td class="num">75.12</td><td class="num">4.3504</td></tr>
+                <tr><th scope="row">FIT8 · Flash Forge</th><td class="num">246/305</td><td class="num">75.06</td><td class="num">4.3489</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="note">Bit Locked reported 99.90% top-five agreement and matched BF16’s task count. Flash Forge reported 23/24 on the EvalPlus subset, including 12/12 on HumanEval+.</p>
+        </div>
+      </div>
+      <p class="note">Each perplexity value applies to its own corpus. A quality ranking between Ciru and FIT8 requires scoring both on the same corpus and running the same 305 tasks.</p>
+    </section>
+
+    <section id="setup" class="panel" aria-labelledby="setup-title">
+      <h2 id="setup-title">Build, memory and validation</h2>
+      <p>Ciru tested one 80-core GPU Apple M5 Ultra Mac Studio with 512 GiB of unified memory. The build uses W8 weights across all 40 trunk layers, pair-interleaved MoE weights, Q8 per-layer embeddings, a 48,000-token draft shortlist and BF16 KV. The engine runs on Metal 4.1.</p>
+      <dl class="specs">
+        <div><dt>Engine revision</dt><dd><code>56c837c</code></dd></div>
+        <div><dt>Weight package</dt><dd>54.35 GiB</dd></div>
+        <div><dt>Native text load</dt><dd>4.62 s · 53.75 GiB RSS</dd></div>
+        <div><dt>HTTP worker at ready</dt><dd>61.72 GiB RSS · 262,144-token shared KV pool</dd></div>
+      </dl>
+      <p class="note">FIT8 Flash Forge reports roughly half the BF16 GPU text memory. Ciru’s figures above measure process RSS in GiB.</p>
+      <p>The model’s native context limit is 1,048,576 tokens. The run recorded successful needle retrieval up to <strong>61,264 input tokens</strong> in <strong>3.93 seconds</strong>. Plain and hybrid generation matched on the seven tested greedy code, math, tool-use, context-copy and vision fixtures, and on the 16K and 64K retrieval cases.</p>
+      <p class="sources"><a href="https://huggingface.co/Qwen/Qwen4-35B-A3B/tree/c06f0c19d9411aba77f8d5948f69ae825c7161cb">Pinned Qwen4 base checkpoint</a><a href="results.json" download>Measurements and protocols (JSON)</a></p>
+    </section>
+  </main>
+
+  <footer class="wrap"><a href="../">Ciru Inference Lab research</a></footer>
+</body>
+</html>
