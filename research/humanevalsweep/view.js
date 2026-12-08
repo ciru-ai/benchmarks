@@ -250,7 +250,7 @@ function gauge() {
   const accessible = node('span','visually-hidden');
   el.append(cap,dial,accessible,avg);
   let lastScale;
-  return {el, update(tps,mean) {
+  return {el, update(tps,mean,digits) {
     const current = Math.max(0, Number(tps) || 0);
     // Keep scale marks legible as aggregate throughput reaches thousands of tokens/s.
     const upper = Math.max(100,current);
@@ -267,8 +267,9 @@ function gauge() {
     const fraction = Math.min(1, current / scale);
     fill.setAttribute('stroke-dasharray', (fraction * 100) + ' 100');
     needle.setAttribute('transform','rotate(' + (-115 + 230*fraction) + ' 101 84)');
-    write(value,rate(tps));
-    write(accessible,Number.isFinite(tps) ? rate(tps) + ' tokens per second.' : 'Throughput unavailable.');
+    const displayed = Number.isFinite(tps) && digits !== undefined ? tps.toFixed(digits) : rate(tps);
+    write(value,displayed);
+    write(accessible,Number.isFinite(tps) ? displayed + ' tokens per second.' : 'Throughput unavailable.');
     write(avg.querySelector('b'),rate(mean));
   }};
 }
@@ -282,7 +283,7 @@ function metric(key,label) {
   el.append(title,value);
   return {el,title,update(num,sub) {write(main,num);write(secondary,sub);}};
 }
-function lane(index) {
+export function createRaceLane(index, {subtitle, activeLabel = 'Active slots', finishDigits} = {}) {
   const el = node('article','lane panel');
   el.style.setProperty('--lane',COLORS[index%COLORS.length]);
   const head = node('div','lane-head');
@@ -302,7 +303,7 @@ function lane(index) {
   const passRate = node('div','pass-rate');
   score.el.append(passRate);
   const done = metric('done','Tasks finished');
-  const active = metric('active','Active slots');
+  const active = metric('active',activeLabel);
   active.el.title = 'Concurrent model requests in flight. The server may queue requests above its native slot count.';
   const nonpass = metric('nonpass','Failed / errors');
   metrics.append(score.el,done.el,active.el,nonpass.el);
@@ -373,10 +374,10 @@ function lane(index) {
   });
   return {el,update(r,names,total) {
     write(name,r.name);
-    write(info,(r.model || 'Model') + ' · ' + r.slots + (r.slots === 1 ? ' slot' : ' slots'));
+    write(info,subtitle ?? ((r.model || 'Model') + ' · ' + r.slots + (r.slots === 1 ? ' slot' : ' slots')));
     write(status,LABELS[r.status] || r.status || 'Ready');
     status.dataset.state = r.status || 'ready';
-    dial.update(r.tps,r.avgTps);
+    dial.update(r.tps,r.avgTps,r.status === 'completed' ? finishDigits : undefined);
     const final = Number(r.passed||0) + Number(r.failed||0) === total;
     const started = r.status !== 'ready' && r.status !== 'queued';
     write(score.title,final || !started ? 'Score' : 'Score · provisional');
@@ -511,7 +512,7 @@ export function render(snapshot = {}, options = {}) {
   $('new-run').hidden = !watch;
   write($('lane-count'),String(racers.length).padStart(2,'0') + (racers.length === 1 ? ' lane' : ' lanes'));
   if (laneViews.length !== racers.length) {
-    laneViews = racers.map((_,i) => lane(i));
+    laneViews = racers.map((_,i) => createRaceLane(i));
     $('lanes').replaceChildren(...laneViews.map(l => l.el));
   }
   racers.forEach((r,i) => laneViews[i].update(r,options.taskNames,total));
