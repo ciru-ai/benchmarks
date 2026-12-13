@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Amazon Ergo on one M5 Ultra | CVQ vs. TFQ | Ciru Inference Lab</title>
+  <meta name="description" content="How fast did two compressed versions of Amazon Ergo write, and how closely did they match the original? See the results from one 512 GB M5 Ultra per run.">
+  <meta name="theme-color" content="#080808">
+  <link rel="canonical" href="https://llm.ciru.ai/research/ergo-summary/">
+  <link rel="icon" type="image/png" href="/ccglogo.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&amp;family=Space+Grotesk:wght@400;500;600;700&amp;display=swap">
+  <style>
+    :root {
+      color-scheme:dark;
+      --paper:#080808; --surface:#131418; --ink:#f7f7f4; --copy:#ced0d7;
+      --quiet:#aaafbb; --line:#303238; --amd:#ed1c24; --cvq:#ff626c; --tfq:#56c9f6; --link:#39d0ff;
+      --mono:"IBM Plex Mono",ui-monospace,monospace;
+    }
+    * {box-sizing:border-box}
+    body {
+      margin:0; color:var(--ink); background:var(--paper);
+      font:400 1.0625rem/1.55 "Space Grotesk",system-ui,sans-serif;
+      font-variant-numeric:tabular-nums; -webkit-font-smoothing:antialiased;
+    }
+    body::before {
+      content:""; position:absolute; inset:0 0 auto; height:560px; z-index:-1;
+      background:
+        radial-gradient(ellipse at 15% 0%,rgba(183,32,50,.13),transparent 57%),
+        radial-gradient(ellipse at 90% 30%,rgba(41,130,176,.09),transparent 48%),
+        linear-gradient(#ffffff06 1px,transparent 1px),linear-gradient(90deg,#ffffff06 1px,transparent 1px);
+      background-size:auto,auto,44px 44px,44px 44px; mask-image:linear-gradient(black 30%,transparent);
+    }
+    .page {width:min(calc(100% - 64px),1088px); margin:auto}
+    a {color:var(--link); text-underline-offset:4px}
+    a:hover {color:white}
+    a:focus-visible,summary:focus-visible {outline:3px solid var(--link); outline-offset:4px; border-radius:4px}
+    p,h1,h2,h3,figure {margin:0}
+    p {color:var(--copy); text-wrap:pretty}
+    strong {color:var(--ink); font-weight:600}
+    .top,.brand,.report,footer,.pair,.scale {display:flex; align-items:center}
+    .top,footer,.pair,.scale {justify-content:space-between; gap:12px}
+    .top {padding:20px 0; border-bottom:1px solid var(--line)}
+    .brand,.report {text-decoration:none; font-weight:600}
+    .brand {gap:11px; color:var(--ink); letter-spacing:-.02em; font-size:1.125rem}
+    .brand img {width:34px; height:34px; border-radius:6px; background:white}
+    .brand:hover {color:var(--link)}
+    .report {gap:9px; font-size:.975rem; min-height:40px}
+    .report svg {flex:none; width:18px; height:18px}
+    .intro {display:grid; grid-template-columns:1fr 20%; align-items:center; gap:24px; padding:42px 0 38px}
+    .intro img {width:100%; height:auto; max-width:215px; justify-self:center; mix-blend-mode:screen; opacity:.86}
+    .meta,.label {font:500 .81rem/1.5 var(--mono); text-transform:uppercase; letter-spacing:.08em}
+    .meta {color:var(--quiet); display:flex; align-items:center; gap:10px 16px; flex-wrap:wrap}
+    .meta span {color:var(--ink); display:inline-flex; gap:10px; align-items:center}
+    .meta span::before {content:""; height:3px; width:26px; background:var(--amd)}
+    h1 {font-size:clamp(2.35rem,4.7vw,3.65rem); font-weight:600; line-height:1.07; letter-spacing:-.055em; margin:16px 0; text-wrap:balance}
+    .intro p {font-size:clamp(1.13rem,1.8vw,1.33rem); line-height:1.5; max-width:66ch}
+    .comparison {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px}
+    .chart {background:var(--surface); border:1px solid #33353c; border-radius:10px; padding:clamp(20px,2.3vw,30px); display:flex; flex-direction:column}
+    .label {color:var(--quiet); margin-bottom:8px}
+    h2 {line-height:1.18; font-size:clamp(1.55rem,2.45vw,1.95rem); letter-spacing:-.04em; font-weight:600; text-wrap:balance}
+    .explain {margin-top:10px; line-height:1.48; font-size:1.0125rem}
+    .series {margin:25px 0 26px; display:grid; gap:22px}
+    .pair {font-weight:600; margin-bottom:7px; font-size:1.05rem}
+    .number,.ratio,.result,.scale,td {font-family:var(--mono); letter-spacing:-.02em; white-space:nowrap}
+    .ratio {font-weight:600; font-size:1rem; color:#ff8992}
+    .bar {display:grid; grid-template-columns:3.4ch 1fr 5ch; align-items:center; gap:14px; line-height:1.35; font-size:.965rem; font-family:var(--mono)}
+    .number {justify-self:end}
+    .bar + .bar {margin-top:7px}
+    .bar .name {font-size:.89rem; color:var(--copy)}
+    .track {display:block; height:10px; border-radius:2px; background:#292b32}
+    .track::before {content:""; display:block; height:100%; width:var(--length); border-radius:inherit; background:var(--series,var(--tfq))}
+    .cvq {--series:var(--cvq)}
+    .match .series {gap:29px; margin:27px 0 auto}
+    .match .pair {font-weight:500; margin-bottom:11px}
+    .result {font-size:1.22rem; font-weight:500}
+    .match .track {height:18px; background:#3f4149; mask-image:repeating-linear-gradient(to right,black 0 calc(2% - 1.5px),transparent calc(2% - 1.5px) 2%)}
+    .scale {color:var(--quiet); font-size:.825rem; margin:8px 0 24px}
+    figcaption {margin-top:auto; border-top:1px solid var(--line); padding-top:18px; color:var(--copy); font-size:1rem; line-height:1.5; text-wrap:pretty}
+    .context {margin:30px 0 36px; padding-left:18px; border-left:3px solid var(--link); max-width:83ch}
+    .context p {font-size:1.065rem; line-height:1.55}
+    .more {padding-bottom:38px}
+    .more h2 {font-size:1.55rem; margin-bottom:16px}
+    details {border-top:1px solid var(--line)}
+    details:last-child {border-bottom:1px solid var(--line)}
+    summary {display:flex; align-items:center; justify-content:space-between; gap:20px; padding:18px 0; cursor:pointer; color:var(--ink); font-size:1.125rem; line-height:1.35; font-weight:500; list-style:none}
+    summary::-webkit-details-marker {display:none}
+    summary::after {content:""; flex:none; width:10px; height:10px; border:solid var(--link); border-width:0 2px 2px 0; transform:translate(-5px,-3px) rotate(45deg)}
+    details[open] summary::after {transform:translate(-5px,3px) rotate(225deg)}
+    summary:hover {color:var(--link)}
+    .body {max-width:78ch; padding:2px 0 24px}
+    .body p + p,.body table + p {margin-top:16px}
+    table {border-collapse:collapse; width:100%; margin-top:18px; font-size:.97rem}
+    caption {text-align:left; font-weight:600; color:var(--ink); padding-bottom:10px}
+    th,td {text-align:right; border-bottom:1px solid var(--line); padding:10px 8px}
+    th {font-weight:500}
+    th:first-child {text-align:left; padding-left:0}
+    td:last-child,th:last-child {padding-right:0}
+    thead th {font-size:.93em; color:var(--quiet)}
+    th:nth-child(2),td:nth-child(2) {color:#ff8992}
+    footer {border-top:1px solid var(--line); padding:16px 0 26px; flex-wrap:wrap}
+    footer a {font-size:1rem; text-decoration:none}
+    @media(max-width:940px) {
+      .page {width:min(calc(100% - 40px),720px)}
+      .intro {grid-template-columns:1fr; padding:32px 0 28px}
+      .intro img {display:none}
+      .comparison {grid-template-columns:1fr; gap:16px}
+      .chart {padding:26px}
+      .match .series {gap:22px}
+    }
+    @media(max-width:540px) {
+      .page {width:calc(100% - 32px)}
+      .top {padding:12px 0; gap:6px}
+      .brand {font-size:1rem; gap:7px}
+      .brand img {width:28px; height:28px}
+      .report {font-size:.925rem; gap:4px}
+      .report svg {width:16px; height:16px}
+      .meta {font-size:.725rem; letter-spacing:.04em; gap:6px 12px}
+      .meta span::before {width:18px}
+      .intro {padding:29px 0 25px}
+      h1 {font-size:clamp(2.05rem,9.8vw,2.55rem); margin:12px 0 14px}
+      .intro p {font-size:1.1rem}
+      .chart {padding:21px 18px}
+      .pair {gap:7px; font-size:1rem}
+      .result {font-size:1.09rem}
+      .match .track {height:15px}
+      .context {padding-left:14px; margin:26px 0 32px}
+      summary {font-size:1.07rem}
+      table {font-size:.92rem}
+      th,td {padding:10px 4px}
+      .body {font-size:1rem}
+    }
+    @media(max-width:365px) {
+      .brand {font-size:.92rem}
+      .brand img {width:25px; height:25px}
+      .chart {padding:18px 14px}
+      .report {font-size:.875rem}
+      table {font-size:.85rem}
+    }
+    @media print {
+      :root {color-scheme:light; --paper:white; --surface:white; --ink:black; --copy:#151515; --quiet:#434343; --line:#cdcdcd; --link:#00566f}
+      .page {width:100%}
+      body {font-size:10pt; print-color-adjust:exact; -webkit-print-color-adjust:exact}
+      body::before,.intro img,summary::after {display:none}
+      .intro {display:block; padding:18px 0}
+      h1 {font-size:26pt}
+      .comparison {grid-template-columns:1fr 1fr; gap:12px}
+      figure,table,details {break-inside:avoid}
+      .chart {padding:14px}
+      .track,.match .track {background:#ddd}
+      .ratio,th:nth-child(2),td:nth-child(2) {color:#9b1320}
+    }
+  </style>
+</head>
+<body>
+<div class="page">
+  <header class="top">
+    <a class="brand" href="/research/"><img src="/ccglogo.png" width="34" height="34" alt="">Ciru Inference Lab</a>
+    <a class="report" href="/research/ergo-cvq-vs-tfq300/">Full report
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 10h14m-6-6 6 6-6 6"/></svg>
+    </a>
+  </header>
+  <main>
+    <div class="intro">
+      <div>
+        <div class="meta"><span>CVQ-v2.3 vs. TFQ-3.00</span><time datetime="2026-12-13">13 Dec 2026</time></div>
+        <h1>Amazon Ergo on one M5 Ultra</h1>
+        <p>We tested two compressed versions of Amazon Ergo 1.1T on a 512 GB Mac Studio. <strong>Ciru CVQ was faster on all three prompts.</strong> It matched 96.48% of the original model’s predictions. TensorFold’s TFQ matched 96.33% at higher precision.</p>
+      </div>
+      <img src="/research/ergo-cvq-vs-tfq300/ciru-rcs-bg.jpg" alt="" width="640" height="640">
+    </div>
+    <section class="comparison" aria-label="Key results">
+      <figure class="chart speed" aria-labelledby="speed-title">
+        <div class="label">Speed · CVQ vs. published TFQ</div>
+        <h2 id="speed-title">How fast did it write?</h2>
+        <p class="explain">The bars show how many tokens each version wrote per second. A token is a small piece of text, often part of a word.</p>
+        <div class="series">
+          <div>
+            <div class="pair">Rust code <span class="ratio">1.82×</span></div>
+            <div class="bar cvq"><span class="name">CVQ</span><span class="track" style="--length:95.667%" aria-hidden="true"></span><span class="number">57.40</span></div>
+            <div class="bar"><span class="name">TFQ</span><span class="track" style="--length:52.45%" aria-hidden="true"></span><span class="number">31.47</span></div>
+          </div>
+          <div>
+            <div class="pair">Python reasoning <span class="ratio">1.48×</span></div>
+            <div class="bar cvq"><span class="name">CVQ</span><span class="track" style="--length:58.717%" aria-hidden="true"></span><span class="number">35.23</span></div>
+            <div class="bar"><span class="name">TFQ</span><span class="track" style="--length:39.733%" aria-hidden="true"></span><span class="number">23.84</span></div>
+          </div>
+          <div>
+            <div class="pair">Essay <span class="ratio">1.57×</span></div>
+            <div class="bar cvq"><span class="name">CVQ</span><span class="track" style="--length:60.567%" aria-hidden="true"></span><span class="number">36.34</span></div>
+            <div class="bar"><span class="name">TFQ</span><span class="track" style="--length:38.517%" aria-hidden="true"></span><span class="number">23.11</span></div>
+          </div>
+        </div>
+        <figcaption>CVQ generated <strong>48% to 82% more tokens per second</strong> than drowzeys reported for TFQ v3.4 on one Mac. The largest gain was on Rust code.</figcaption>
+      </figure>
+      <figure class="chart match" aria-labelledby="match-title">
+        <div class="label">Prediction agreement · Lab tests</div>
+        <h2 id="match-title">How close was it to Ergo?</h2>
+        <p class="explain">We checked 65,472 predictions. Each percentage shows how often a version chose the same next token as the original Ergo model.</p>
+        <div class="series">
+          <div class="cvq">
+            <div class="pair">Ciru CVQ <span class="result">96.48%</span></div>
+            <span class="track" style="--length:96.48%" aria-hidden="true"></span>
+          </div>
+          <div>
+            <div class="pair">TFQ · default (Q4) <span class="result">91.27%</span></div>
+            <span class="track" style="--length:91.27%" aria-hidden="true"></span>
+          </div>
+          <div>
+            <div class="pair">TFQ · higher precision (Q8) <span class="result">96.33%</span></div>
+            <span class="track" style="--length:96.33%" aria-hidden="true"></span>
+          </div>
+        </div>
+        <div class="scale" aria-hidden="true"><span>0%</span><span>100% match</span></div>
+        <figcaption>At higher precision, TFQ trailed CVQ by just <strong>0.15 percentage points</strong>. Agreement alone can’t tell us whether an answer was correct.</figcaption>
+      </figure>
+    </section>
+    <aside class="context" aria-label="Why the two tests use different TFQ versions">
+      <p><strong>Why use published speeds?</strong> TensorFold changed the model files after drowzeys published the speed results. We adapted the software to load the newer files and measured prediction agreement ourselves. The published speeds were faster than what we measured with the newer files.</p>
+    </aside>
+    <section class="more" aria-labelledby="details-title">
+      <h2 id="details-title">A closer look</h2>
+      <details>
+        <summary>How fast was TFQ in our own tests?</summary>
+        <div class="body">
+          <p>We ran each version on a single 512 GB M5 Ultra Mac Studio. We used the same three prompts and generated 255 to 256 tokens per response. All three setups used DSpark, which drafts several tokens at a time for the model to check.</p>
+          <table>
+            <caption>Tokens per second in our tests</caption>
+            <thead><tr><th scope="col">Prompt</th><th scope="col">CVQ</th><th scope="col">TFQ Q4</th><th scope="col">TFQ Q8</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Rust</th><td>57.40</td><td>22.89</td><td>22.40</td></tr>
+              <tr><th scope="row">Python</th><td>35.23</td><td>19.67</td><td>16.32</td></tr>
+              <tr><th scope="row">Essay</th><td>36.34</td><td>18.09</td><td>16.65</td></tr>
+            </tbody>
+          </table>
+          <p><strong>What changed?</strong> The v3.4 software expected the older TFP5 format. We added TensorFold’s TFP6 decoder to read the newer model files. The newer format bypassed a speed optimization in v3.4, so the two sets of TFQ speeds reflect different software and model files.</p>
+          <p><strong>Did drafting change the text?</strong> On all three short prompts, Ciru’s draft mode chose a different token than its standard mode when two choices were nearly tied. TFQ produced identical text in both modes on those prompts.</p>
+        </div>
+      </details>
+      <details>
+        <summary>What do Q4 and Q8 change?</summary>
+        <div class="body">
+          <p>TFQ normally stores the weights in its dense layers using four bits each (Q4). Using eight bits (Q8) preserves more detail and costs about 9.2 GiB of extra memory. It brought TFQ much closer to the original model overall.</p>
+          <p>We compared each version with the original BF16 Ergo model on code, math, chat and prose. Each category had 16,368 predictions. The model saw the same preceding text at every step.</p>
+          <table>
+            <caption>Average difference in predicted probabilities</caption>
+            <thead><tr><th scope="col">Measure</th><th scope="col">CVQ</th><th scope="col">TFQ Q4</th><th scope="col">TFQ Q8</th></tr></thead>
+            <tbody><tr><th scope="row">Mean KL</th><td>0.01771</td><td>0.07929</td><td>0.02551</td></tr></tbody>
+          </table>
+          <p>KL divergence compares the probabilities assigned to every possible next token. Lower values mean a closer match. CVQ was closest overall, while TFQ Q8 was closest on code and chat.</p>
+        </div>
+      </details>
+      <details>
+        <summary>How long did it take to start a response?</summary>
+        <div class="body">
+          <p>With short prompts of 87 to 96 tokens, CVQ started responding in about <strong>0.57 seconds</strong>. The published TFQ result was about <strong>1.2 seconds</strong>. In our tests with the newer files, both TFQ settings took about <strong>1.8 seconds</strong>.</p>
+          <p>For a much longer prompt of roughly 8,000 tokens, CVQ took <strong>7.94 seconds</strong> to produce its first token. TFQ Q4 took <strong>42.59 seconds</strong> in our single-Mac test. The full report also covers longer prompts, multiple simultaneous requests and separate two-Mac results.</p>
+        </div>
+      </details>
+    </section>
+  </main>
+  <footer>
+    <a href="/research/">← Research index</a>
+    <a class="report" href="/research/ergo-cvq-vs-tfq300/">Full benchmark report →</a>
+  </footer>
+</div>
+</body>
+</html>
