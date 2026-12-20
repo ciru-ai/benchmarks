@@ -1,0 +1,626 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Neon Alley — Voxel World 07</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #070b16; }
+    body { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; color: #dcecff; }
+    #scene { position: fixed; inset: 0; display: block; width: 100vw; height: 100vh; cursor: grab; }
+    #scene:active { cursor: grabbing; }
+    .hud { position: fixed; z-index: 2; pointer-events: none; transition: opacity .25s ease; }
+    .top { top: 26px; left: 30px; display: flex; align-items: flex-start; gap: 18px; }
+    .eyebrow { color: #67e8f9; font-size: 10px; letter-spacing: .22em; font-weight: 700; }
+    h1 { margin: 7px 0 4px; font-size: clamp(22px, 3vw, 38px); line-height: .95; letter-spacing: -.06em; color: #f0f9ff; text-shadow: 0 0 24px #22d3ee55; }
+    .subtitle { color: #8ea5bd; font-size: 10px; letter-spacing: .08em; }
+    .live { margin-top: 3px; padding: 7px 10px; border: 1px solid #22d3ee55; border-radius: 3px; color: #a5f3fc; background: #0e749018; font-size: 9px; letter-spacing: .12em; white-space: nowrap; }
+    .live::before { content: ''; display: inline-block; width: 5px; height: 5px; margin-right: 7px; border-radius: 50%; background: #67e8f9; box-shadow: 0 0 10px #67e8f9; }
+    .bottom { left: 30px; bottom: 25px; display: flex; align-items: center; gap: 8px; }
+    button { pointer-events: auto; appearance: none; border: 1px solid #67e8f944; border-radius: 3px; padding: 8px 11px; color: #a5f3fc; background: #0b1526cc; font: 9px ui-monospace, monospace; letter-spacing: .1em; cursor: pointer; }
+    button:hover { color: white; border-color: #67e8f9; background: #164e63aa; }
+    .hint { right: 28px; bottom: 28px; color: #71869e; font-size: 9px; letter-spacing: .08em; text-align: right; }
+    .clean .hud { opacity: 0; pointer-events: none; }
+    .clean button { pointer-events: none; }
+    @media (max-width: 600px) { .top { top: 18px; left: 18px; } .live { display: none; } .bottom { left: 18px; bottom: 18px; } .hint { right: 18px; bottom: 20px; font-size: 8px; } }
+  </style>
+</head>
+<body>
+  <canvas id="scene" aria-label="Interactive voxel cyberpunk alley"></canvas>
+  <div class="hud top">
+    <div>
+      <div class="eyebrow">VOXEL WORLD / 07</div>
+      <h1>NEON ALLEY</h1>
+      <div class="subtitle">RAINY CYBERPUNK NOODLE STOP</div>
+    </div>
+    <div class="live">LIVE · SECTOR 07</div>
+  </div>
+  <div class="hud bottom">
+    <button id="orbit" type="button">AUTO ORBIT</button>
+    <button id="reset" type="button">RESET VIEW</button>
+  </div>
+  <div class="hud hint">DRAG TO ORBIT · SCROLL TO ZOOM<br>H HIDES UI · R RESETS</div>
+
+  <script>
+  (() => {
+    'use strict';
+
+    // A tiny orthographic voxel renderer. Everything, including the pixel font,
+    // is inline so this file works without a network or a build step.
+    const canvas = document.getElementById('scene');
+    const ctx = canvas.getContext('2d', { alpha: false });
+    const TAU = Math.PI * 2;
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+    let seed = 707;
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    const colorCache = new Map();
+
+    function getRGB(color) {
+      if (colorCache.has(color)) return colorCache.get(color);
+      let values;
+      if (color[0] === '#') {
+        let h = color.slice(1);
+        if (h.length === 3) h = h.split('').map(c => c + c).join('');
+        values = [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+      } else {
+        values = (color.match(/[\d.]+/g) || [0, 0, 0]).slice(0, 3).map(Number);
+      }
+      values = values.map(v => clamp(Math.round(v), 0, 255));
+      colorCache.set(color, values);
+      return values;
+    }
+    function rgba(color, alpha) {
+      const c = getRGB(color);
+      return `rgba(${c[0]},${c[1]},${c[2]},${alpha})`;
+    }
+    function vary(color, amount) {
+      const c = getRGB(color);
+      return `rgb(${c.map(v => clamp(Math.round(v * amount), 0, 255)).join(',')})`;
+    }
+
+    const camera = { yaw: -1.18, pitch: .48, zoom: 1, auto: true, target: { x: 0, y: 2, z: 6 } };
+    let W = 0, H = 0, dpr = 1, scale = 18, cx = 0, cy = 0;
+    let view = [0, 0, 1], right = [1, 0, 0], up = [0, 1, 0];
+
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      W = window.innerWidth;
+      H = window.innerHeight;
+      canvas.width = Math.round(W * dpr);
+      canvas.height = Math.round(H * dpr);
+      canvas.style.width = W + 'px';
+      canvas.style.height = H + 'px';
+    }
+    function updateCamera() {
+      const cp = Math.cos(camera.pitch), sp = Math.sin(camera.pitch);
+      const cyaw = Math.cos(camera.yaw), syaw = Math.sin(camera.yaw);
+      view = [cp * cyaw, cp * syaw, sp];
+      right = [-syaw, cyaw, 0];
+      up = [-sp * cyaw, -sp * syaw, cp];
+      scale = Math.min(W / 32, H / 29) * camera.zoom;
+      cx = W / 2;
+      cy = H * .52;
+    }
+    function project(p) {
+      const x = p[0] - camera.target.x, y = p[1] - camera.target.y, z = p[2] - camera.target.z;
+      return {
+        x: cx + (right[0] * x + right[1] * y + right[2] * z) * scale,
+        y: cy - (up[0] * x + up[1] * y + up[2] * z) * scale,
+        d: view[0] * x + view[1] * y + view[2] * z
+      };
+    }
+    function depthOf(c) {
+      return view[0] * (c.x - camera.target.x) + view[1] * (c.y - camera.target.y) + view[2] * (c.z - camera.target.z);
+    }
+    function path3(points) {
+      ctx.beginPath();
+      points.forEach((p, i) => {
+        const q = project(p);
+        if (i === 0) ctx.moveTo(q.x, q.y); else ctx.lineTo(q.x, q.y);
+      });
+      ctx.closePath();
+    }
+    function quad3(points, fill, stroke) {
+      path3(points);
+      ctx.fillStyle = fill;
+      ctx.fill();
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = .7; ctx.stroke(); }
+    }
+    function line3(a, b, color, width = 1) {
+      const p = project(a), q = project(b);
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y);
+      ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke();
+    }
+
+    const voxels = [];
+    const glows = [];
+    const vents = [];
+    const faceDefs = [
+      { n: [0, 0, 1], v: [4, 5, 6, 7] },
+      { n: [0, 0, -1], v: [0, 3, 2, 1] },
+      { n: [0, -1, 0], v: [0, 1, 5, 4] },
+      { n: [0, 1, 0], v: [3, 7, 6, 2] },
+      { n: [-1, 0, 0], v: [0, 4, 7, 3] },
+      { n: [1, 0, 0], v: [1, 2, 6, 5] }
+    ];
+    const light = [-.35, -.55, .75];
+
+    function makeCube(x, y, z, w, d, h, color, opts = {}) {
+      return { x, y, z, w, d, h, color, emissive: !!opts.emissive, flicker: !!opts.flicker };
+    }
+    function cube(x, y, z, w, d, h, color, opts = {}) {
+      const c = makeCube(x, y, z, w, d, h, color, opts);
+      voxels.push(c);
+      if (opts.glow) glows.push({ x, y, z, color, radius: opts.glow, alpha: opts.alpha || .22, flicker: !!opts.flicker });
+      return c;
+    }
+    function block(x, y, z, w, d, h, color, opts = {}) {
+      for (let ix = 0; ix < w; ix++) for (let iy = 0; iy < d; iy++) for (let iz = 0; iz < h; iz++) {
+        const shell = ix === 0 || iy === 0 || ix === w - 1 || iy === d - 1 || iz === h - 1;
+        if (!shell || (iz === 0 && opts.noBottom)) continue;
+        cube(x + ix + .5, y + iy + .5, z + iz + .5, 1, 1, 1, vary(color, .88 + rnd() * .2), opts);
+      }
+    }
+
+    // 5×7 voxel alphabet used by the shop and building signs.
+    const FONT = {
+      A:['01110','10001','10001','11111','10001','10001','10001'],
+      B:['11110','10001','10001','11110','10001','10001','11110'],
+      C:['01111','10000','10000','10000','10000','10000','01111'],
+      D:['11110','10001','10001','10001','10001','10001','11110'],
+      E:['11111','10000','10000','11110','10000','10000','11111'],
+      F:['11111','10000','10000','11110','10000','10000','10000'],
+      G:['01111','10000','10000','10111','10001','10001','01111'],
+      H:['10001','10001','10001','11111','10001','10001','10001'],
+      I:['11111','00100','00100','00100','00100','00100','11111'],
+      J:['00111','00010','00010','00010','10010','10010','01100'],
+      K:['10001','10010','10100','11000','10100','10010','10001'],
+      L:['10000','10000','10000','10000','10000','10000','11111'],
+      M:['10001','11011','10101','10101','10001','10001','10001'],
+      N:['10001','11001','10101','10011','10001','10001','10001'],
+      O:['01110','10001','10001','10001','10001','10001','01110'],
+      P:['11110','10001','10001','11110','10000','10000','10000'],
+      Q:['01110','10001','10001','10001','10101','10010','01101'],
+      R:['11110','10001','10001','11110','10100','10010','10001'],
+      S:['01111','10000','10000','01110','00001','00001','11110'],
+      T:['11111','00100','00100','00100','00100','00100','00100'],
+      U:['10001','10001','10001','10001','10001','10001','01110'],
+      V:['10001','10001','10001','10001','10001','01010','00100'],
+      W:['10001','10001','10001','10101','10101','11011','10001'],
+      X:['10001','10001','01010','00100','01010','10001','10001'],
+      Y:['10001','10001','01010','00100','00100','00100','00100'],
+      Z:['11111','00001','00010','00100','01000','10000','11111'],
+      '0':['01110','10001','10011','10101','11001','10001','01110'],
+      '1':['00100','01100','00100','00100','00100','00100','01110'],
+      '2':['01110','10001','00001','00010','00100','01000','11111'],
+      '3':['11110','00001','00001','01110','00001','00001','11110'],
+      '4':['00010','00110','01010','10010','11111','00010','00010'],
+      '5':['11111','10000','10000','11110','00001','00001','11110'],
+      '6':['01110','10000','10000','11110','10001','10001','01110'],
+      '7':['11111','00001','00010','00100','01000','01000','01000'],
+      '8':['01110','10001','10001','01110','10001','10001','01110'],
+      '9':['01110','10001','10001','01111','00001','00001','01110'],
+      ' ':['00000','00000','00000','00000','00000','00000','00000'],
+      '-':['00000','00000','00000','11111','00000','00000','00000']
+    };
+    function pixelText(text, x, y, z, pixel, axis, color) {
+      let cursor = 0;
+      for (const raw of text.toUpperCase()) {
+        const glyph = FONT[raw] || FONT[' '];
+        for (let row = 0; row < 7; row++) for (let col = 0; col < 5; col++) {
+          if (glyph[row][col] !== '1') continue;
+          if (axis === 'side') {
+            cube(x, y + (cursor + col + .5) * pixel, z - (row + .5) * pixel, .1, pixel * .82, pixel * .82, color, { emissive: true });
+          } else {
+            cube(x + (cursor + col + .5) * pixel, y, z - (row + .5) * pixel, pixel * .82, .1, pixel * .82, color, { emissive: true });
+          }
+        }
+        cursor += 6;
+      }
+    }
+    function signFront(text, x, frontY, z, width, height, color) {
+      cube(x, frontY - .18, z, width, .28, height, '#211a2d');
+      cube(x, frontY - .35, z + height / 2, width, .08, .08, color, { emissive: true });
+      cube(x, frontY - .35, z - height / 2, width, .08, .08, color, { emissive: true });
+      cube(x - width / 2, frontY - .35, z, .08, .08, height, color, { emissive: true });
+      cube(x + width / 2, frontY - .35, z, .08, .08, height, color, { emissive: true });
+      const pixel = Math.min((width - .55) / (text.length * 6 - 1), (height - .22) / 7);
+      const textWidth = (text.length * 6 - 1) * pixel;
+      pixelText(text, x - textWidth / 2, frontY - .43, z + 3.5 * pixel, pixel, 'front', color);
+      glows.push({ x, y: frontY - .55, z, color, radius: width * .58, alpha: .19, flicker: true });
+    }
+    function signSide(text, x, y, z, length, height, color, side) {
+      cube(x, y, z, .26, length, height, '#211a2d');
+      cube(x + (side === 'left' ? .16 : -.16), y, z + height / 2, .08, length, .08, color, { emissive: true });
+      cube(x + (side === 'left' ? .16 : -.16), y, z - height / 2, .08, length, .08, color, { emissive: true });
+      const pixel = Math.min((length - .5) / (text.length * 6 - 1), (height - .2) / 7);
+      const textWidth = (text.length * 6 - 1) * pixel;
+      pixelText(text, x + (side === 'left' ? .23 : -.23), y - textWidth / 2, z + 3.5 * pixel, pixel, 'side', color);
+      glows.push({ x: x + (side === 'left' ? .35 : -.35), y, z, color, radius: length * .55, alpha: .17, flicker: true });
+    }
+
+    function windowFront(x, y, z, color, lit = true) {
+      cube(x, y - .06, z, 1.25, .16, 1.55, '#101522');
+      cube(x, y - .17, z, .84, .08, 1.08, lit ? color : '#1b3445', { emissive: lit });
+      cube(x, y - .23, z, .07, .04, 1.1, '#101522');
+    }
+    function windowSide(x, y, z, color, lit = true, side = 'left') {
+      const dir = side === 'left' ? 1 : -1;
+      cube(x + dir * .06, y, z, .16, 1.25, 1.55, '#101522');
+      cube(x + dir * .17, y, z, .08, .84, 1.08, lit ? color : '#1b3445', { emissive: lit });
+      cube(x + dir * .23, y, z, .04, .07, 1.1, '#101522');
+    }
+    function building(x, y, w, d, h, base, accent, side) {
+      block(x - w / 2, y - d / 2, 0, w, d, h, base, { noBottom: true });
+      const front = y - d / 2;
+      const inner = side === 'left' ? x + w / 2 : x - w / 2;
+      const palette = [accent, '#67e8f9', '#f472b6', '#fbbf24'];
+      for (let floor = 1; floor < h - 1; floor += 2) {
+        const cols = Math.max(1, Math.floor(w / 1.8));
+        for (let col = 0; col < cols; col++) {
+          const wx = x - w / 2 + 1 + col * (w - 2) / Math.max(1, cols - 1);
+          if (wx < x + w / 2 - .45) windowFront(wx, front - .04, floor + .65, palette[(floor + col) % palette.length], rnd() > .22);
+        }
+        for (let col = 0; col < 2; col++) {
+          const wy = y - d / 2 + 1.2 + col * (d - 2.4);
+          windowSide(inner, wy, floor + .65, palette[(floor + col + 1) % palette.length], rnd() > .3, side);
+        }
+      }
+      // Vertical neon edge, roof machinery, pipes and antennae.
+      cube(inner + (side === 'left' ? .09 : -.09), front - .12, h / 2, .13, .13, h - 1, accent, { emissive: true });
+      cube(x, y, h + .25, w * .55, d * .45, .5, vary(base, 1.25));
+      cube(x - w * .22, y + d * .12, h + .85, 1.25, 1.1, .8, '#46516a');
+      cube(x - w * .22, y + d * .12 - .57, h + .85, .65, .08, .45, '#1b2638');
+      cube(x + w * .25, y, h + 1.65, .12, .12, 2.7, '#66728a');
+      cube(x + w * .25, y, h + 3.02, .22, .22, .22, '#fb7185', { emissive: true, glow: 1.1, alpha: .25, flicker: true });
+      cube(x + w / 2 - .45, front - .2, h / 2, .18, .18, h - 1, '#536078');
+      for (let z = 1; z < h; z += 2) cube(x + w / 2 - .45, front - .32, z, .65, .18, .16, '#536078');
+      if (h > 10) {
+        cube(x - w * .25, front - .28, 3.2, 1.1, .45, .8, '#596579');
+        cube(x - w * .25, front - .53, 3.2, .65, .08, .48, '#172437');
+      }
+    }
+
+    // Stacked, offset architecture makes a deep alley rather than a flat backdrop.
+    building(-6, -6, 6, 6, 12, '#29243d', '#a855f7', 'left');
+    building(-6, 1, 6, 6, 15, '#19303e', '#22d3ee', 'left');
+    building(-6, 8, 6, 6, 16, '#30233f', '#f472b6', 'left');
+    building(-6, 14, 6, 5, 12, '#1d2942', '#38bdf8', 'left');
+    building(6, -6, 6, 6, 14, '#242b46', '#f472b6', 'right');
+    building(6, 1, 6, 6, 11, '#17363c', '#34d399', 'right');
+    building(6, 8, 6, 6, 15, '#302440', '#a78bfa', 'right');
+    building(6, 14, 6, 5, 13, '#182b3c', '#f59e0b', 'right');
+
+    // The warm focal point at the end of the rain-slick street.
+    block(-2.5, 9.5, 0, 5, 5, 4, '#4a2b32', { noBottom: true });
+    cube(0, 9.42, 1.8, 4.2, .18, 2.25, '#2b1b24');
+    for (let x = -1.55; x <= 1.6; x += 1.05) {
+      cube(x, 9.28, 1.8, .82, .08, 1.65, '#ffb45e', { emissive: true });
+      cube(x, 9.18, 1.8, .07, .05, 1.7, '#5c2930');
+    }
+    cube(0, 8.95, .75, 4.5, .85, 1.25, '#6b3b35');
+    cube(0, 8.48, 1.42, 4.7, .18, .18, '#f59e0b', { emissive: true });
+    for (let x = -2; x <= 2; x += .5) cube(x, 8.72, 3.05, .5, 1.15, .22, (Math.round(x * 2) % 2 === 0) ? '#f87171' : '#fde68a');
+    cube(0, 9.12, 4.95, 5.5, .28, 1.35, '#2b1b2a');
+    signFront('NOODLE', 0, 9.12, 4.95, 5.5, 1.35, '#ffb86b');
+    signSide('RAMEN', 2.72, 12, 3.1, 3.6, 1.0, '#f87171', 'right');
+    for (const x of [-1.8, 1.8]) {
+      cube(x, 8.85, 3.75, .42, .42, .62, '#fb7185', { emissive: true, glow: 1.8, alpha: .25 });
+      cube(x, 8.85, 4.15, .08, .08, .5, '#3f2630');
+    }
+    for (const x of [-1.45, 0, 1.45]) {
+      cube(x, 7.85, .45, .55, .55, .9, '#3b2b39');
+      cube(x, 7.85, .93, .7, .7, .16, '#a855f7');
+      cube(x, 8.65, 1.55, .48, .48, .18, '#f8fafc');
+      cube(x, 8.65, 1.67, .3, .3, .08, '#fbbf24', { emissive: true });
+    }
+    cube(0, 10.2, 4.25, 1.2, 1.2, .25, '#4b5263');
+    for (let x = -.45; x <= .45; x += .3) cube(x, 10.2, 4.4, .1, .9, .06, '#171e2d');
+    vents.push({ x: 0, y: 10.2, z: 4.5 });
+
+    // Large signs on the alley walls.
+    signFront('24H', -6, -9.12, 9.4, 3.2, 1.2, '#22d3ee');
+    signFront('HOTEL', 6, -9.12, 11.25, 4.2, 1.3, '#f472b6');
+    signFront('CYBER', -6, -2.12, 12.7, 4.5, 1.2, '#22d3ee');
+    signFront('OPEN', 6, 4.88, 12.7, 3.6, 1.2, '#a78bfa');
+    signSide('CYBER', -2.76, 1, 10.2, 4.2, 1.25, '#22d3ee', 'left');
+    signSide('RAMEN', 2.76, 1, 7.2, 4.0, 1.2, '#34d399', 'right');
+    signSide('BAR', -2.76, 8, 12.8, 2.8, 1.1, '#f472b6', 'left');
+
+    // Hanging cables: each segment is a tiny voxel, with a readable sag.
+    function cableAcross(y, z, sag, color) {
+      let previous = null;
+      for (let i = 0; i <= 28; i++) {
+        const t = i / 28;
+        const p = [-3 + 6 * t, y + Math.sin(t * TAU) * .18, z - Math.sin(t * Math.PI) * sag];
+        if (previous) {
+          const steps = 3;
+          for (let j = 1; j <= steps; j++) {
+            const u = j / steps;
+            cube(previous[0] + (p[0] - previous[0]) * u, previous[1] + (p[1] - previous[1]) * u, previous[2] + (p[2] - previous[2]) * u, .13, .13, .13, color);
+          }
+        }
+        previous = p;
+      }
+    }
+    cableAcross(-5, 10.5, 1.1, '#080d18');
+    cableAcross(-1, 13.2, 1.5, '#111827');
+    cableAcross(4, 12.5, 1.0, '#080d18');
+    cableAcross(8, 15.0, 1.3, '#111827');
+    for (const x of [-2.8, 2.8]) for (let y = -7; y < 8; y += 2.4) {
+      cube(x, y, 6.5 + Math.sin(y) * 1.2, .16, .16, 4.5, '#0a101d');
+    }
+
+    // Street furniture and small voxel details.
+    function lamp(x, y, color) {
+      cube(x, y, 2, .18, .18, 4, '#53647a');
+      cube(x + (x < 0 ? .45 : -.45), y, 4, 1.1, .18, .18, '#53647a');
+      cube(x + (x < 0 ? .9 : -.9), y, 3.82, .42, .42, .22, color, { emissive: true, glow: 2.2, alpha: .24 });
+    }
+    lamp(-2.95, -5, '#22d3ee'); lamp(2.95, -1, '#f472b6'); lamp(-2.95, 5, '#fbbf24');
+    function crate(x, y, z, color) {
+      cube(x, y, z + .45, 1, 1, .9, color);
+      cube(x, y - .52, z + .45, .12, .06, .9, '#172033');
+      cube(x, y - .52, z + .45, 1, .06, .12, '#172033');
+    }
+    crate(-3.9, -7, 0, '#7c4a3a'); crate(-4.8, -7.2, 0, '#365166'); crate(-3.9, -7, .95, '#365166');
+    crate(4.1, 5.8, 0, '#5b3c67'); crate(4.1, 5.8, .95, '#7c4a3a');
+    cube(3.9, -4, .65, .8, 1.4, 1.3, '#334155');
+    cube(3.9, -4, 1.38, .9, 1.5, .16, '#64748b');
+    cube(-3.9, 3.5, .55, .9, .9, 1.1, '#1e293b');
+    cube(-3.9, 3.5, 1.15, 1, 1, .12, '#22d3ee', { emissive: true });
+    // A tiny parked scooter.
+    cube(3.85, -6.8, .45, .35, .35, .7, '#111827'); cube(3.85, -5.7, .45, .35, .35, .7, '#111827');
+    cube(3.85, -6.25, .9, .55, 1.35, .45, '#ec4899');
+    cube(3.85, -6.9, 1.35, .12, .12, 1.1, '#94a3b8');
+    cube(3.85, -6.9, 1.85, .8, .12, .12, '#94a3b8');
+    // Steam grates at street level.
+    for (const p of [{ x: 1.65, y: 3.8 }, { x: -1.7, y: -3.5 }, { x: 1.7, y: -8.5 }]) {
+      cube(p.x, p.y, .08, 1.15, 1.15, .16, '#334155');
+      for (let i = - .4; i <= .4; i += .2) cube(p.x + i, p.y, .18, .07, .9, .05, '#0f172a');
+      vents.push({ x: p.x, y: p.y, z: .25 });
+    }
+
+    // Ground, road paint, puddles and neon reflections are drawn before solids.
+    function drawSky(t) {
+      const sky = ctx.createLinearGradient(0, 0, 0, H);
+      sky.addColorStop(0, '#070b18'); sky.addColorStop(.48, '#101a31'); sky.addColorStop(1, '#111a2a');
+      ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+      // Distant tower silhouettes and tiny windows.
+      ctx.save(); ctx.globalAlpha = .42;
+      for (let i = 0; i < 18; i++) {
+        const x = ((i * 83 - camera.yaw * 55) % (W + 180)) - 90;
+        const h = 45 + ((i * 37) % 105);
+        const y = H * .32 - h;
+        ctx.fillStyle = i % 3 === 0 ? '#15213a' : '#111a2e';
+        ctx.fillRect(x, y, 38 + (i % 4) * 8, h + H * .32);
+        ctx.fillStyle = i % 2 ? '#22d3ee55' : '#f472b655';
+        for (let j = 0; j < 4; j++) ctx.fillRect(x + 7 + (j % 2) * 17, y + 12 + j * 17, 4, 3);
+      }
+      ctx.restore();
+      const haze = ctx.createLinearGradient(0, H * .18, 0, H * .65);
+      haze.addColorStop(0, '#22d3ee00'); haze.addColorStop(.5, '#22d3ee0b'); haze.addColorStop(1, '#22d3ee00');
+      ctx.fillStyle = haze; ctx.fillRect(0, 0, W, H);
+    }
+    function reflection(x, y, w, d, color) {
+      const pts = [[x - w / 2, y - d / 2, .035], [x + w / 2, y - d / 2, .035], [x + w / 2, y + d / 2, .035], [x - w / 2, y + d / 2, .035]];
+      const a = project(pts[0]), b = project(pts[2]);
+      const g = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
+      g.addColorStop(0, rgba(color, .03)); g.addColorStop(.48, rgba(color, .25)); g.addColorStop(1, rgba(color, .02));
+      quad3(pts, g);
+    }
+    function puddle(x, y, rx, ry, color) {
+      const pts = [];
+      for (let i = 0; i < 10; i++) {
+        const a = i / 10 * TAU, r = .75 + rnd() * .25;
+        pts.push([x + Math.cos(a) * rx * r, y + Math.sin(a) * ry * r, .045]);
+      }
+      quad3(pts, '#17324a99', rgba(color, .28));
+    }
+    function drawGround(t) {
+      // Base slab and its visible thickness.
+      quad3([[-13,-14,-.7],[13,-14,-.7],[13,-14,0],[-13,-14,0]], '#080f1d');
+      quad3([[13,-14,-.7],[13,22,-.7],[13,22,0],[13,-14,0]], '#0b1423');
+      quad3([[-13,-14,0],[13,-14,0],[13,22,0],[-13,22,0]], '#111c2b', '#26364a');
+      quad3([[-2.7,-14,.02],[2.7,-14,.02],[2.7,22,.02],[-2.7,22,.02]], '#162536');
+      quad3([[-3.5,-14,.025],[-2.7,-14,.025],[-2.7,22,.025],[-3.5,22,.025]], '#293444');
+      quad3([[2.7,-14,.025],[3.5,-14,.025],[3.5,22,.025],[2.7,22,.025]], '#293444');
+      // Fine pavement joints.
+      for (let y = -13; y < 22; y += 2) line3([-3.5,y,.04],[3.5,y,.04], '#41506255', .6);
+      for (let y = -12; y < 9; y += 3) quad3([[-.07,y,.05],[.07,y,.05],[.07,y+1.35,.05],[-.07,y+1.35,.05]], '#71809355');
+      for (let x = -2.3; x <= 2.3; x += .65) quad3([[x,-8.4,.055],[x+.28,-8.4,.055],[x+.28,-6.9,.055],[x,-6.9,.055]], '#a5b4c855');
+      reflection(-1.4, -3, .65, 8, '#22d3ee'); reflection(1.5, 1, .8, 9, '#f472b6');
+      reflection(-.8, 6.5, .7, 5, '#fbbf24'); reflection(1.2, -9, .45, 5, '#a78bfa');
+      puddle(-1.4, -6, 1.1, .45, '#22d3ee'); puddle(1.3, 1.5, 1.2, .55, '#f472b6');
+      puddle(-.8, 6.8, .8, .4, '#fbbf24'); puddle(1.5, -10, .65, .35, '#a78bfa');
+      // Manhole cover.
+      const man = []; for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; man.push([.2 + Math.cos(a) * .65, -1 + Math.sin(a) * .65, .06]); }
+      quad3(man, '#0b1422', '#46566a');
+    }
+
+    function drawCube(c, t) {
+      const x = c.x, y = c.y, z = c.z, w = c.w / 2, d = c.d / 2, h = c.h / 2;
+      const corners = [
+        [x-w,y-d,z-h],[x+w,y-d,z-h],[x+w,y+d,z-h],[x-w,y+d,z-h],
+        [x-w,y-d,z+h],[x+w,y-d,z+h],[x+w,y+d,z+h],[x-w,y+d,z+h]
+      ];
+      const base = getRGB(c.color);
+      for (const face of faceDefs) {
+        const facing = face.n[0] * view[0] + face.n[1] * view[1] + face.n[2] * view[2];
+        if (facing <= .0001) continue;
+        const dot = Math.max(0, face.n[0] * light[0] + face.n[1] * light[1] + face.n[2] * light[2]);
+        let factor = c.emissive ? 1.12 : .48 + dot * .58;
+        if (c.flicker && Math.sin(t * 17 + c.x * 3 + c.y * 2) < -.92) factor *= .22;
+        const rgb = base.map(v => clamp(Math.round(v * factor), 0, 255)).join(',');
+        path3(face.v.map(i => corners[i]));
+        ctx.fillStyle = `rgb(${rgb})`; ctx.fill();
+        ctx.strokeStyle = c.emissive ? 'rgba(255,255,255,.16)' : 'rgba(3,7,16,.32)';
+        ctx.lineWidth = .45; ctx.stroke();
+      }
+    }
+    function drawGlows(list, t) {
+      ctx.save(); ctx.globalCompositeOperation = 'screen';
+      for (const g of list) {
+        const p = project([g.x, g.y, g.z]);
+        const r = Math.max(3, g.radius * scale);
+        if (p.x < -r || p.x > W + r || p.y < -r || p.y > H + r) continue;
+        let alpha = g.alpha;
+        if (g.flicker && Math.sin(t * 15 + g.x * 2 + g.y) < -.94) alpha *= .18;
+        const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+        grad.addColorStop(0, rgba(g.color, alpha)); grad.addColorStop(.22, rgba(g.color, alpha * .48)); grad.addColorStop(1, rgba(g.color, 0));
+        ctx.fillStyle = grad; ctx.fillRect(p.x - r, p.y - r, r * 2, r * 2);
+      }
+      ctx.restore();
+    }
+
+    // Animated hover traffic, built from the same voxel primitives.
+    const vehicles = [
+      { axis: 'y', lane: -1.05, z: 9.2, speed: .72, offset: 2, color: '#22d3ee' },
+      { axis: 'y', lane: 1.1, z: 12.1, speed: -.48, offset: 17, color: '#f472b6' },
+      { axis: 'x', lane: 4.5, z: 16.2, speed: .58, offset: 8, color: '#a78bfa' }
+    ];
+    let dynamicVoxels = [], dynamicGlows = [];
+    function dcube(x, y, z, w, d, h, color, opts = {}) {
+      dynamicVoxels.push(makeCube(x, y, z, w, d, h, color, opts));
+      if (opts.glow) dynamicGlows.push({ x, y, z, color, radius: opts.glow, alpha: opts.alpha || .22 });
+    }
+    function updateVehicles(t) {
+      dynamicVoxels = []; dynamicGlows = [];
+      for (const v of vehicles) {
+        let x, y, z;
+        if (v.axis === 'y') {
+          y = -12 + ((t * v.speed * 1.7 + v.offset + 40) % 23);
+          x = v.lane + Math.sin(t * .8 + v.offset) * .18;
+          z = v.z + Math.sin(t * 1.4 + v.offset) * .18;
+        } else {
+          x = -11 + ((t * v.speed * 1.7 + v.offset + 40) % 24);
+          y = v.lane + Math.sin(t * .7) * .25;
+          z = v.z + Math.sin(t * 1.2) * .2;
+        }
+        const alongY = v.axis === 'y';
+        dcube(x, y, z, alongY ? 1.45 : 2.8, alongY ? 2.8 : 1.45, .62, '#26344e');
+        dcube(x, y + (alongY ? .25 : 0), z + .52, alongY ? .95 : 1.25, alongY ? 1.25 : .95, .5, '#111c35');
+        dcube(x, y + (alongY ? .25 : 0), z + .82, alongY ? .7 : .9, alongY ? .9 : .7, .08, v.color, { emissive: true });
+        dcube(x + (alongY ? -1 : 0), y + (alongY ? 0 : -1), z, alongY ? .55 : .65, alongY ? .65 : .55, .24, '#3b4b68');
+        dcube(x + (alongY ? 1 : 0), y + (alongY ? 0 : 1), z, alongY ? .55 : .65, alongY ? .65 : .55, .24, '#3b4b68');
+        const front = alongY ? y - 1.48 : x + 1.48;
+        const back = alongY ? y + 1.48 : x - 1.48;
+        if (alongY) {
+          dcube(x - .45, front, z, .25, .12, .22, '#e0f2fe', { emissive: true, glow: 1.1, alpha: .25 });
+          dcube(x + .45, front, z, .25, .12, .22, '#e0f2fe', { emissive: true, glow: 1.1, alpha: .25 });
+          dcube(x - .45, back, z, .28, .12, .25, v.color, { emissive: true, glow: 1.7, alpha: .3 });
+          dcube(x + .45, back, z, .28, .12, .25, v.color, { emissive: true, glow: 1.7, alpha: .3 });
+        } else {
+          dcube(front, y - .45, z, .12, .25, .22, '#e0f2fe', { emissive: true, glow: 1.1, alpha: .25 });
+          dcube(front, y + .45, z, .12, .25, .22, '#e0f2fe', { emissive: true, glow: 1.1, alpha: .25 });
+          dcube(back, y - .45, z, .12, .28, .25, v.color, { emissive: true, glow: 1.7, alpha: .3 });
+          dcube(back, y + .45, z, .12, .28, .25, v.color, { emissive: true, glow: 1.7, alpha: .3 });
+        }
+        dcube(x, y, z - .45, alongY ? 1.1 : 2.1, alongY ? 2.1 : 1.1, .08, v.color, { emissive: true, glow: 2.4, alpha: .22 });
+      }
+    }
+
+    // Rain and steam are simulated in world space so orbiting keeps them anchored.
+    const rain = Array.from({ length: 260 }, () => ({ x: -12 + rnd() * 24, y: -13 + rnd() * 35, z: rnd() * 20, speed: 8 + rnd() * 8 }));
+    const steam = Array.from({ length: 64 }, (_, i) => {
+      const vent = vents[i % vents.length] || { x: 0, y: 0, z: 0 };
+      return { vent, age: rnd() * 3, life: 2.2 + rnd() * 2, seed: rnd() * TAU };
+    });
+    let lastTime = 0;
+    function updateParticles(dt) {
+      for (const p of rain) {
+        p.z -= p.speed * dt; p.x += dt * .35;
+        if (p.z < 0) { p.z = 18 + rnd() * 4; p.x = -12 + rnd() * 24; p.y = -13 + rnd() * 35; }
+      }
+      for (const p of steam) {
+        p.age += dt;
+        if (p.age > p.life) { p.age = 0; p.life = 2.2 + rnd() * 2; p.seed = rnd() * TAU; }
+      }
+    }
+    function drawRain() {
+      ctx.save(); ctx.strokeStyle = 'rgba(157,211,255,.30)'; ctx.lineWidth = 1; ctx.beginPath();
+      for (const p of rain) {
+        const a = project([p.x, p.y, p.z]), b = project([p.x, p.y, p.z - .72]);
+        ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+      }
+      ctx.stroke(); ctx.restore();
+    }
+    function drawSteam() {
+      ctx.save(); ctx.globalCompositeOperation = 'screen';
+      for (const p of steam) {
+        const a = p.age / p.life;
+        const x = p.vent.x + Math.sin(p.age * 2 + p.seed) * a * .55;
+        const y = p.vent.y + Math.cos(p.age * 1.5 + p.seed) * a * .35;
+        const z = p.vent.z + p.age * .85;
+        const q = project([x, y, z]);
+        const r = Math.max(3, (.18 + a * .75) * scale);
+        const alpha = (1 - a) * .16;
+        const g = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, r);
+        g.addColorStop(0, `rgba(213,241,255,${alpha})`); g.addColorStop(1, 'rgba(213,241,255,0)');
+        ctx.fillStyle = g; ctx.fillRect(q.x - r, q.y - r, r * 2, r * 2);
+      }
+      ctx.restore();
+    }
+    function drawVignette() {
+      const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * .2, W / 2, H / 2, Math.max(W, H) * .72);
+      g.addColorStop(0, 'rgba(2,5,14,0)'); g.addColorStop(1, 'rgba(2,5,14,.48)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    }
+
+    function frame(now) {
+      const t = now * .001;
+      const dt = lastTime ? Math.min(.05, t - lastTime) : .016;
+      lastTime = t;
+      if (camera.auto) camera.yaw += dt * .035;
+      updateCamera();
+      updateParticles(dt);
+      updateVehicles(t);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawSky(t);
+      drawGround(t);
+      const all = voxels.concat(dynamicVoxels);
+      for (const c of all) c._depth = depthOf(c);
+      all.sort((a, b) => a._depth - b._depth);
+      for (const c of all) drawCube(c, t);
+      drawGlows(glows.concat(dynamicGlows), t);
+      drawSteam();
+      drawRain();
+      drawVignette();
+      requestAnimationFrame(frame);
+    }
+
+    // Mouse / touch orbit, wheel zoom, and keyboard presentation controls.
+    let dragging = false, lastX = 0, lastY = 0;
+    canvas.addEventListener('pointerdown', e => {
+      dragging = true; lastX = e.clientX; lastY = e.clientY; camera.auto = false;
+      canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener('pointermove', e => {
+      if (!dragging) return;
+      camera.yaw -= (e.clientX - lastX) * .006;
+      camera.pitch = clamp(camera.pitch + (e.clientY - lastY) * .005, .18, 1.15);
+      lastX = e.clientX; lastY = e.clientY;
+    });
+    canvas.addEventListener('pointerup', () => { dragging = false; });
+    canvas.addEventListener('pointercancel', () => { dragging = false; });
+    canvas.addEventListener('wheel', e => {
+      e.preventDefault(); camera.zoom = clamp(camera.zoom * Math.exp(-e.deltaY * .001), .65, 2.2);
+    }, { passive: false });
+    canvas.addEventListener('contextmenu', e => e.preventDefault());
+    function resetView() { camera.yaw = -1.18; camera.pitch = .48; camera.zoom = 1; camera.auto = true; }
+    document.getElementById('reset').addEventListener('click', resetView);
+    document.getElementById('orbit').addEventListener('click', () => { camera.auto = !camera.auto; });
+    window.addEventListener('keydown', e => {
+      if (e.key === 'h' || e.key === 'H') document.body.classList.toggle('clean');
+      if (e.key === 'r' || e.key === 'R') resetView();
+      if (e.code === 'Space') { e.preventDefault(); camera.auto = !camera.auto; }
+    });
+    window.addEventListener('resize', resize);
+    resize();
+    requestAnimationFrame(frame);
+  })();
+  </script>
+</body>
+</html>

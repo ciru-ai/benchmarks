@@ -1,0 +1,710 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alpine Village at Dusk — Voxel World</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #11162b; }
+  body { font-family: "Segoe UI", system-ui, sans-serif; }
+  #scene { display: block; width: 100%; height: 100%; }
+  #vignette { position: fixed; inset: 0; pointer-events: none;
+    background: radial-gradient(ellipse at 50% 43%, transparent 48%, rgba(5, 8, 22, .48) 100%); }
+  #hud { position: fixed; top: 22px; left: 25px; color: #fff7ed; pointer-events: none;
+    text-shadow: 0 2px 12px rgba(4, 8, 24, .8); user-select: none; transition: opacity .35s; }
+  #hud .eyebrow { color: #f5bd83; font-size: 11px; font-weight: 700; letter-spacing: 3px; }
+  #hud h1 { margin: 5px 0 4px; font-size: 27px; font-weight: 650; letter-spacing: -.5px; }
+  #hud p { margin: 0; color: #d5d9e8; font-size: 12px; letter-spacing: .3px; }
+  #help { position: fixed; left: 25px; bottom: 20px; color: #d5d9e8; font-size: 11px;
+    letter-spacing: .4px; line-height: 1.7; pointer-events: none; text-shadow: 0 2px 8px #080b18;
+    transition: opacity .35s; }
+  #help b { color: #ffd59b; font-weight: 600; }
+  #live { position: fixed; right: 24px; top: 24px; color: #f7d6a5; font-size: 10px;
+    letter-spacing: 2px; pointer-events: none; text-shadow: 0 2px 8px #080b18; }
+  #live:before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 8px;
+    border-radius: 50%; background: #ffc06f; box-shadow: 0 0 12px #ffc06f; vertical-align: 1px; }
+  body.hide-ui #hud, body.hide-ui #help, body.hide-ui #live { opacity: 0; }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div id="vignette"></div>
+<div id="hud">
+  <div class="eyebrow">08 / HIGH VALLEY</div>
+  <h1>Alpine Village</h1>
+  <p>Snow, timber, frozen water &amp; the last light of day</p>
+</div>
+<div id="live">LIVE VOXEL WORLD</div>
+<div id="help"><b>drag</b> orbit &nbsp;·&nbsp; <b>scroll</b> zoom &nbsp;·&nbsp; <b>right-drag</b> pan<br>
+  <b>H</b> hide interface &nbsp;·&nbsp; <b>space</b> pause / resume auto-orbit</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// A deterministic, entirely procedural voxel diorama. No image assets are used.
+let seed = 0x51a1e;
+function rand() {
+  seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+  return seed / 4294967296;
+}
+function range(a, b) { return a + rand() * (b - a); }
+function pick(list) { return list[Math.floor(rand() * list.length)]; }
+
+const canvas = document.getElementById('scene');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0x77758e, 72, 185);
+const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 500);
+camera.position.set(42, 29, 52);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 4, -4);
+controls.enableDamping = true;
+controls.dampingFactor = 0.065;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 0.38;
+controls.minDistance = 18;
+controls.maxDistance = 125;
+controls.minPolarAngle = 0.16;
+controls.maxPolarAngle = Math.PI * 0.49;
+controls.update();
+
+// Dusk gradient dome, with a cool zenith and a warm horizon.
+const sky = new THREE.Mesh(
+  new THREE.SphereGeometry(300, 32, 16),
+  new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms: {
+      topColor: { value: new THREE.Color(0x172544) },
+      horizonColor: { value: new THREE.Color(0xdf9b88) },
+      bottomColor: { value: new THREE.Color(0x3c455f) }
+    },
+    vertexShader: `
+      varying vec3 vPosition;
+      void main() {
+        vPosition = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      uniform vec3 topColor;
+      uniform vec3 horizonColor;
+      uniform vec3 bottomColor;
+      varying vec3 vPosition;
+      void main() {
+        float h = normalize(vPosition).y;
+        vec3 color = mix(horizonColor, topColor, smoothstep(0.0, 0.72, h));
+        color = mix(bottomColor, color, smoothstep(-0.35, 0.08, h));
+        gl_FragColor = vec4(color, 1.0);
+      }`
+  })
+);
+scene.add(sky);
+
+// Stars and a low, warm moon complete the dusk palette.
+const starPositions = [];
+for (let i = 0; i < 170; i++) {
+  const angle = rand() * Math.PI * 2;
+  const y = range(0.18, 0.98);
+  const r = Math.sqrt(1 - y * y) * 220;
+  starPositions.push(Math.cos(angle) * r, y * 220, Math.sin(angle) * r);
+}
+const starGeometry = new THREE.BufferGeometry();
+starGeometry.setAttribute('position', new THREE.Float32BufferAttribute(starPositions, 3));
+const stars = new THREE.Points(starGeometry, new THREE.PointsMaterial({
+  color: 0xffe8d2, size: 0.48, transparent: true, opacity: 0.72, depthWrite: false
+}));
+scene.add(stars);
+const moon = new THREE.Mesh(
+  new THREE.SphereGeometry(4.6, 20, 12),
+  new THREE.MeshBasicMaterial({ color: 0xffe0b5, fog: false })
+);
+moon.position.set(-72, 62, -118);
+scene.add(moon);
+
+scene.add(new THREE.HemisphereLight(0x9db9e8, 0x3c3345, 1.25));
+scene.add(new THREE.AmbientLight(0x28344f, 0.35));
+const duskLight = new THREE.DirectionalLight(0xffc29a, 2.15);
+duskLight.position.set(-35, 60, 30);
+duskLight.castShadow = true;
+duskLight.shadow.mapSize.set(1024, 1024);
+duskLight.shadow.camera.left = -55;
+duskLight.shadow.camera.right = 55;
+duskLight.shadow.camera.top = 55;
+duskLight.shadow.camera.bottom = -55;
+duskLight.shadow.camera.near = 1;
+duskLight.shadow.camera.far = 160;
+duskLight.shadow.bias = -0.0004;
+duskLight.shadow.normalBias = 0.025;
+scene.add(duskLight);
+const blueFill = new THREE.DirectionalLight(0x7189c9, 0.65);
+blueFill.position.set(30, 20, -30);
+scene.add(blueFill);
+
+// All static pieces are batched into two instanced meshes: matte voxels and lights.
+const boxGeometry = new THREE.BoxGeometry(1, 1, 1);
+const solid = [];
+const glow = [];
+const dummy = new THREE.Object3D();
+const instanceColor = new THREE.Color();
+function addBox(x, y, z, sx, sy, sz, color, rotationY = 0, target = solid) {
+  target.push({ x, y, z, sx, sy, sz, color, rotationY });
+}
+function buildInstances(list, material, castsShadow = true) {
+  const mesh = new THREE.InstancedMesh(boxGeometry, material, list.length);
+  list.forEach((b, i) => {
+    dummy.position.set(b.x, b.y, b.z);
+    dummy.rotation.set(0, b.rotationY, 0);
+    dummy.scale.set(b.sx, b.sy, b.sz);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+    instanceColor.set(b.color);
+    mesh.setColorAt(i, instanceColor);
+  });
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  mesh.castShadow = castsShadow;
+  mesh.receiveShadow = true;
+  scene.add(mesh);
+  return mesh;
+}
+
+const snowColors = [0xe8eef4, 0xf4f5f7, 0xdce7f0, 0xcbdce9, 0xe2eaf2];
+const iceColors = [0x8eb9ca, 0xa5cbd6, 0x79a8bd, 0xb9d8dc, 0x91b5c7];
+const stoneColors = [0x77717a, 0x898087, 0x696973, 0x968b8c, 0x706d78];
+const rockColors = [0x5e6072, 0x706b7b, 0x555a6d, 0x817583];
+const pineColors = [0x24584f, 0x2e6654, 0x1f4c49, 0x397361, 0x2b5c55];
+
+// The river meanders down the middle of the valley; the banks stay snowy.
+function riverCenter(z) {
+  return Math.sin(z * 0.08) * 2.2 + Math.sin(z * 0.17) * 0.4;
+}
+const RIVER_HALF = 4.2;
+for (let x = -44; x <= 44; x++) {
+  for (let z = -44; z <= 44; z++) {
+    const distance = Math.abs(x - riverCenter(z));
+    if (distance < RIVER_HALF) {
+      addBox(x, 0.02, z, 1.03, 0.18, 1.03, pick(iceColors));
+      if (rand() < 0.12) addBox(x, 0.14, z, 0.72, 0.06, 0.72, 0xd5e8e8);
+    } else {
+      const edge = distance - RIVER_HALF;
+      const color = edge < 1.25 ? pick([0xd5e3ec, 0xe9eff4, 0xc4d9e5]) : pick(snowColors);
+      addBox(x, -0.5, z, 1.03, 1, 1.03, color);
+      if ((x + z + 80) % 4 === 0) addBox(x, -1.5, z, 1.03, 1, 1.03, pick(rockColors));
+      if (edge < 1.6 && rand() < 0.32) addBox(x, 0.22, z, 0.85, 0.42, 0.85, pick(snowColors));
+    }
+  }
+}
+// Fine dark cracks and pale frozen patches make the river read as ice, not water.
+for (let i = 0; i < 58; i++) {
+  const z = range(-41, 41);
+  const x = riverCenter(z) + range(-3.2, 3.2);
+  addBox(x, 0.145, z, range(0.16, 0.55), 0.035, range(0.7, 2.1), 0x5d8da5, range(-0.7, 0.7));
+}
+for (let i = 0; i < 34; i++) {
+  const z = range(-40, 40);
+  const x = riverCenter(z) + range(-3, 3);
+  addBox(x, 0.15, z, range(0.5, 1.4), 0.04, range(0.5, 1.5), 0xd7e9e9, range(-0.5, 0.5));
+}
+
+// Layered voxel mountains form a snowy backdrop without any external models.
+function mountain(cx, cz, radius, height) {
+  for (let x = -radius; x <= radius; x++) {
+    for (let z = -radius; z <= radius; z++) {
+      const d = Math.sqrt(x * x + z * z);
+      if (d > radius) continue;
+      const top = Math.max(1, Math.floor(height * Math.pow(1 - d / radius, 0.78) + range(-1.1, 1.1)));
+      for (let y = 0; y <= top; y++) {
+        if (y !== top && y < top - 4 && (y + Math.abs(x) + Math.abs(z)) % 4 !== 0) continue;
+        const snowy = y === top || y > top * 0.58 || rand() < 0.12;
+        addBox(cx + x, y - 0.5, cz + z, 1.04, 1.04, 1.04,
+          snowy ? pick([0xdde6ed, 0xeef1f3, 0xcbd9e4]) : pick(rockColors));
+      }
+    }
+  }
+}
+mountain(-31, -49, 18, 23);
+mountain(0, -57, 23, 31);
+mountain(31, -49, 19, 26);
+mountain(-51, -35, 14, 18);
+mountain(51, -35, 15, 20);
+
+// Chalets are assembled from local coordinates so each can have its own orientation.
+const smokeSources = [];
+const occupied = [];
+function chalet(cx, cz, w, d, h, rotation, wood, roof) {
+  const cos = Math.cos(rotation), sin = Math.sin(rotation);
+  const world = (lx, ly, lz) => new THREE.Vector3(
+    cx + lx * cos + lz * sin, ly, cz - lx * sin + lz * cos
+  );
+  const part = (lx, ly, lz, sx, sy, sz, color, isGlow = false) => {
+    const p = world(lx, ly, lz);
+    addBox(p.x, p.y, p.z, sx, sy, sz, color, rotation, isGlow ? glow : solid);
+  };
+  const plaster = pick([0xb98b68, 0xc49b76, 0xa77b62, 0xd0a17b]);
+  const beam = 0x3d2928;
+  const trim = 0x5a3430;
+  part(0, 0.25, 0, w + 1, 0.5, d + 1, pick(stoneColors));
+  part(0, h / 2 + 0.5, 0, w, h, d, wood);
+  // Plaster infill and exposed dark timber framing.
+  part(0, h * 0.55 + 0.5, d / 2 + 0.04, w - 0.8, h * 0.62, 0.14, plaster);
+  part(0, h * 0.55 + 0.5, -d / 2 - 0.04, w - 0.8, h * 0.62, 0.14, plaster);
+  for (let y = 1.1; y < h + 0.5; y += 1.35) {
+    part(0, y, d / 2 + 0.15, w + 0.18, 0.2, 0.22, beam);
+    part(0, y, -d / 2 - 0.15, w + 0.18, 0.2, 0.22, beam);
+  }
+  for (const x of [-w / 2 + 0.15, w / 2 - 0.15]) {
+    for (const z of [-d / 2 + 0.15, d / 2 - 0.15]) part(x, h / 2 + 0.5, z, 0.28, h, 0.28, beam);
+  }
+  // Stepped gable roof with a thick snow blanket.
+  const roofHeight = 3;
+  const roofLimit = Math.ceil(w / 2 + 1);
+  const depthLimit = Math.ceil(d / 2 + 1);
+  for (let lx = -roofLimit; lx <= roofLimit; lx++) {
+    const roofY = h + 1 + roofHeight * (1 - Math.abs(lx) / (w / 2 + 1));
+    for (let lz = -depthLimit; lz <= depthLimit; lz++) {
+      part(lx, roofY, lz, 1.08, 0.72, 1.08, roof);
+      if ((lx + lz) % 2 === 0 || rand() < 0.45) {
+        part(lx, roofY + 0.47, lz, 1.12, 0.22, 1.12, pick(snowColors));
+      }
+    }
+  }
+  // Warm windows, cross frames, door, and side windows.
+  for (const wx of [-w * 0.28, w * 0.28]) {
+    part(wx, 2.65, d / 2 + 0.18, 1.35, 1.55, 0.18, trim);
+    part(wx, 2.65, d / 2 + 0.3, 0.98, 1.16, 0.12, 0xffc66f, true);
+    part(wx, 2.65, d / 2 + 0.38, 0.12, 1.2, 0.08, beam);
+    part(wx, 2.65, d / 2 + 0.38, 1.02, 0.12, 0.08, beam);
+    if (h >= 5.5) {
+      part(wx, h - 0.25, d / 2 + 0.18, 1.2, 1.25, 0.18, trim);
+      part(wx, h - 0.25, d / 2 + 0.3, 0.86, 0.9, 0.12, 0xffbd68, true);
+    }
+  }
+  part(0, 1.3, d / 2 + 0.2, 1.45, 2.6, 0.2, 0x2d201e);
+  part(0, 1.35, d / 2 + 0.33, 0.28, 0.28, 0.1, 0xffc66f, true);
+  part(0, 0.12, d / 2 + 0.85, 1.8, 0.24, 1.1, pick(stoneColors));
+  for (const z of [-d * 0.25, d * 0.25]) {
+    part(w / 2 + 0.12, 2.7, z, 0.18, 1.25, 1.15, trim);
+    part(w / 2 + 0.23, 2.7, z, 0.12, 0.9, 0.82, 0xffc66f, true);
+  }
+  // Balcony, railing, and colorful flower boxes.
+  if (h >= 5) {
+    part(0, 3.75, d / 2 + 0.85, w * 0.82, 0.18, 1.55, beam);
+    for (let x = -w * 0.38; x <= w * 0.38; x += 1.1) {
+      part(x, 4.35, d / 2 + 1.5, 0.14, 1.15, 0.14, beam);
+    }
+    part(0, 4.9, d / 2 + 1.5, w * 0.82, 0.14, 0.16, beam);
+    part(0, 3.95, d / 2 + 1.58, w * 0.65, 0.35, 0.42, 0x6b4030);
+    for (let x = -w * 0.3; x <= w * 0.3; x += 1.25) {
+      part(x, 4.18, d / 2 + 1.6, 0.35, 0.35, 0.35, pick([0xd84f59, 0xf08b62, 0xe7b34f, 0x6c9a62]));
+    }
+  }
+  // Chimney and its smoke emitter.
+  const chX = w * 0.28, chZ = -d * 0.25;
+  part(chX, h + roofHeight + 1.8, chZ, 0.9, 3.1, 0.9, 0x795052);
+  part(chX, h + roofHeight + 3.4, chZ, 1.18, 0.28, 1.18, 0xdde6ed);
+  const smokePoint = world(chX, h + roofHeight + 3.75, chZ);
+  smokeSources.push(smokePoint);
+  occupied.push({ x: cx, z: cz, r: Math.max(w, d) * 0.72 });
+}
+
+chalet(-16, -17, 8, 7, 6, 0.12, 0x714633, 0x914b43);
+chalet(-25, -7, 7, 6, 5, -0.18, 0x5d3c35, 0x5c4650);
+chalet(-15, 22, 8, 7, 5, 0.18, 0x80503a, 0x744044);
+chalet(-29, 18, 6, 6, 5, -0.2, 0x65433a, 0x3e5260);
+chalet(16, -20, 9, 7, 6, -0.12, 0x754636, 0x8b493f);
+chalet(26, -8, 7, 7, 5, 0.2, 0x5c3c35, 0x584552);
+chalet(15, 23, 8, 6, 5, -0.18, 0x7b4a35, 0x6b3d43);
+chalet(29, 17, 7, 6, 5, 0.15, 0x65443b, 0x3d5260);
+
+// A little stone bell tower gives the village a recognizable silhouette.
+function bellTower(cx, cz) {
+  for (let y = 0; y < 12; y++) {
+    for (let x = -2; x <= 2; x++) {
+      for (let z = -2; z <= 2; z++) {
+        if (Math.abs(x) === 2 && Math.abs(z) === 2) continue;
+        if (y > 7 && Math.abs(x) < 2 && Math.abs(z) < 2) continue;
+        addBox(cx + x, y + 0.5, cz + z, 1.02, 1.02, 1.02,
+          y > 7 ? pick([0x8c7a78, 0x9a8580]) : pick(stoneColors));
+      }
+    }
+  }
+  for (let level = 0; level < 5; level++) {
+    const r = 4 - level;
+    for (let x = -r; x <= r; x++) for (let z = -r; z <= r; z++) {
+      if (Math.abs(x) + Math.abs(z) > r + 1) continue;
+      addBox(cx + x, 12.5 + level, cz + z, 1.05, 0.85, 1.05, level % 2 ? 0x4a4b60 : 0x5b4b58);
+      if ((x + z + level) % 2 === 0) addBox(cx + x, 12.95 + level, cz + z, 1.08, 0.2, 1.08, 0xe4ebef);
+    }
+  }
+  addBox(cx, 7.2, cz + 2.58, 1.8, 1.8, 0.16, 0x3c2d2c);
+  addBox(cx, 7.2, cz + 2.7, 1.35, 1.35, 0.12, 0xffd083, 0, glow);
+  addBox(cx, 7.2, cz + 2.8, 0.12, 1.4, 0.08, 0x49302c);
+  addBox(cx, 7.2, cz + 2.8, 1.4, 0.12, 0.08, 0x49302c);
+  addBox(cx, 14.8, cz, 0.18, 3.2, 0.18, 0x3b3038);
+  addBox(cx + 0.75, 15.5, cz, 1.5, 0.8, 0.12, 0xb84d4d);
+  occupied.push({ x: cx, z: cz, r: 5 });
+}
+bellTower(-13, -32);
+
+// Snowy footpaths connect the homes and the bridge.
+function pathLine(x1, z1, x2, z2) {
+  const distance = Math.hypot(x2 - x1, z2 - z1);
+  const steps = Math.ceil(distance);
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const x = Math.round(x1 + (x2 - x1) * t);
+    const z = Math.round(z1 + (z2 - z1) * t);
+    if (Math.abs(x - riverCenter(z)) < RIVER_HALF + 0.5) continue;
+    addBox(x, 0.07, z, 0.82, 0.14, 0.82, pick([0x9c9b9c, 0x858b91, 0xb0ada9]));
+    if (i % 3 === 0) addBox(x + 0.25, 0.16, z - 0.2, 0.18, 0.04, 0.28, 0xdde8ee);
+  }
+}
+pathLine(-16, -12, -18, -3);
+pathLine(16, -15, 18, -3);
+pathLine(-15, 17, -18, 3);
+pathLine(15, 18, 18, 3);
+pathLine(-25, -3, -18, -3);
+pathLine(26, -3, 18, -3);
+
+// Market stalls, crates, lanterns, and fences add small-scale life.
+function stall(cx, cz, rotation = 0) {
+  const cos = Math.cos(rotation), sin = Math.sin(rotation);
+  const part = (x, y, z, sx, sy, sz, c, isGlow = false) => {
+    addBox(cx + x * cos + z * sin, y, cz - x * sin + z * cos,
+      sx, sy, sz, c, rotation, isGlow ? glow : solid);
+  };
+  part(0, 0.8, 0, 4.2, 1.6, 2.4, 0x6b4633);
+  part(0, 1.7, 0, 4.5, 0.22, 2.7, 0x3e2d2a);
+  for (const x of [-1.8, 1.8]) for (const z of [-1.1, 1.1]) part(x, 2.1, z, 0.18, 3.2, 0.18, 0x4b3430);
+  for (let x = -2; x <= 2; x++) {
+    part(x, 3.65, 0, 1.02, 0.22, 3.0, (x + 4) % 2 ? 0xe7d4b4 : 0xb84d4d);
+    part(x, 3.82, 0, 1.04, 0.12, 3.04, 0xe8eef2);
+  }
+  for (const x of [-1.2, 0, 1.2]) part(x, 1.95, 1.25, 0.55, 0.55, 0.55, pick([0xc95d4f, 0xd99b4e, 0x6e9a62]));
+  part(0, 2.8, 1.35, 0.55, 0.65, 0.55, 0xffc66f, true);
+  occupied.push({ x: cx, z: cz, r: 3 });
+}
+stall(-10, 12, 0.08);
+stall(11, 14, -0.1);
+
+function fence(x1, z1, x2, z2) {
+  const steps = Math.ceil(Math.hypot(x2 - x1, z2 - z1));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const x = Math.round(x1 + (x2 - x1) * t);
+    const z = Math.round(z1 + (z2 - z1) * t);
+    if (i % 3 === 0) addBox(x, 0.65, z, 0.22, 1.3, 0.22, 0x513b35);
+    if (i % 3 !== 0) {
+      addBox(x, 0.55, z, 0.18, 0.16, 1.1, 0x654737);
+      addBox(x, 1.05, z, 0.18, 0.16, 1.1, 0x654737);
+    }
+    if (i % 3 === 0) addBox(x, 1.36, z, 0.3, 0.16, 0.3, 0xe4edf2);
+  }
+}
+fence(-23, -14, -23, -5);
+fence(20, -18, 20, -10);
+fence(-21, 25, -10, 25);
+fence(20, 26, 30, 26);
+
+function lamp(x, z, height = 4) {
+  addBox(x, height / 2, z, 0.24, height, 0.24, 0x302b35);
+  addBox(x, height + 0.15, z, 0.72, 0.72, 0.72, 0xffc66f, 0, glow);
+  addBox(x, height + 0.62, z, 1.0, 0.18, 1.0, 0xe1eaf0);
+  addBox(x, height - 0.3, z, 0.85, 0.12, 0.85, 0x302b35);
+}
+lamp(-20, 3.5);
+lamp(20, 3.5);
+lamp(-20, -3.5);
+lamp(20, -3.5);
+lamp(-10, 8);
+lamp(11, 9);
+
+// A broad arched stone viaduct crosses the river. The opening is cut into its sides.
+const BRIDGE_Z = 0;
+for (let x = -22; x <= 22; x++) {
+  for (let z = -2; z <= 2; z++) {
+    addBox(x, 5.65, BRIDGE_Z + z, 1.03, 0.7, 1.03, pick(stoneColors));
+    addBox(x, 6.12, BRIDGE_Z + z, 1.04, 0.18, 1.04, pick(snowColors));
+  }
+  for (const side of [-2.6, 2.6]) {
+    for (let y = 1; y <= 5; y++) {
+      const opening = x * x + (y - 1) * (y - 1) < 64;
+      if (!opening) addBox(x, y, BRIDGE_Z + side, 1.04, 1.04, 1.04, pick(stoneColors));
+    }
+    addBox(x, 6.75, BRIDGE_Z + side, 1.04, 0.8, 1.04, pick(stoneColors));
+    addBox(x, 7.25, BRIDGE_Z + side, 1.04, 0.18, 1.04, pick(snowColors));
+  }
+}
+// Lighter arch stones emphasize the curve of the viaduct.
+for (let i = 0; i <= 32; i++) {
+  const angle = Math.PI * i / 32;
+  const x = Math.round(8 * Math.cos(angle));
+  const y = Math.round(1 + 8 * Math.sin(angle));
+  if (y > 6) continue;
+  for (const side of [-2.62, 2.62]) addBox(x, y, BRIDGE_Z + side, 1.18, 1.18, 1.18, 0xa39a98);
+}
+for (const x of [-20, -10, 10, 20]) {
+  for (const side of [-2.65, 2.65]) {
+    addBox(x, 2.5, BRIDGE_Z + side, 1.5, 5, 1.5, 0x65636e);
+    addBox(x, 5.15, BRIDGE_Z + side, 1.8, 0.3, 1.8, 0x8d8588);
+  }
+}
+// Ramps descend to the snowy banks at either end.
+for (let a = 23; a <= 30; a++) {
+  for (const sign of [-1, 1]) {
+    const y = 6 - (a - 22) * 0.75;
+    for (let z = -2; z <= 2; z++) {
+      addBox(sign * a, y - 0.35, BRIDGE_Z + z, 1.03, 0.7, 1.03, pick(stoneColors));
+      addBox(sign * a, y + 0.02, BRIDGE_Z + z, 1.04, 0.16, 1.04, pick(snowColors));
+    }
+  }
+}
+// Rails and sleepers sit on top of the bridge deck.
+for (let x = -22; x <= 22; x++) {
+  addBox(x, 6.48, BRIDGE_Z, 1.02, 0.18, 3.2, 0x5a4034);
+  addBox(x, 6.67, BRIDGE_Z - 1.1, 1.02, 0.18, 0.18, 0x303746);
+  addBox(x, 6.67, BRIDGE_Z + 1.1, 1.02, 0.18, 0.18, 0x303746);
+}
+
+// Snow-laden pines, kept clear of buildings, paths, river, and railway.
+function pine(x, z, scale = 1) {
+  const trunkHeight = 3 * scale;
+  addBox(x, trunkHeight / 2, z, 0.65 * scale, trunkHeight, 0.65 * scale, 0x5b3c31);
+  for (let tier = 0; tier < 4; tier++) {
+    const y = (2.1 + tier * 1.55) * scale;
+    const radius = (3.1 - tier * 0.52) * scale;
+    const extent = Math.ceil(radius);
+    for (let dx = -extent; dx <= extent; dx++) {
+      for (let dz = -extent; dz <= extent; dz++) {
+        if (dx * dx + dz * dz > radius * radius) continue;
+        addBox(x + dx * scale, y, z + dz * scale,
+          scale * 0.96, scale * 0.82, scale * 0.96, pick(pineColors));
+        if ((dx + dz + tier) % 3 === 0 || rand() < 0.24) {
+          addBox(x + dx * scale, y + scale * 0.52, z + dz * scale,
+            scale * 1.0, scale * 0.2, scale * 1.0, pick(snowColors));
+        }
+      }
+    }
+  }
+  addBox(x, 8.25 * scale, z, 0.55 * scale, 0.8 * scale, 0.55 * scale, 0xe7eef3);
+}
+const fixedTrees = [
+  [-35, -27, 1.2], [-29, -34, 1.0], [-37, -10, 1.1], [-34, 7, 0.9],
+  [-34, 29, 1.25], [-23, 34, 1.0], [-7, 33, 0.85], [8, 35, 1.1],
+  [33, 29, 1.2], [37, 12, 1.0], [35, -12, 1.15], [31, -31, 1.0],
+  [20, -35, 0.9], [7, -38, 1.1], [-5, -40, 0.9], [40, -29, 1.25]
+];
+for (const [x, z, s] of fixedTrees) pine(x, z, s);
+for (let i = 0; i < 58; i++) {
+  const x = range(-41, 41), z = range(-39, 38);
+  if (Math.abs(x - riverCenter(z)) < 7) continue;
+  if (Math.abs(z - BRIDGE_Z) < 6 && Math.abs(x) < 26) continue;
+  if (occupied.some(o => Math.hypot(x - o.x, z - o.z) < o.r + 2)) continue;
+  pine(x, z, range(0.65, 1.18));
+}
+
+// A few rocks and snow mounds break up the foreground snowfield.
+for (let i = 0; i < 75; i++) {
+  const x = range(-40, 40), z = range(-36, 38);
+  if (Math.abs(x - riverCenter(z)) < 5.5) continue;
+  if (occupied.some(o => Math.hypot(x - o.x, z - o.z) < o.r)) continue;
+  const s = range(0.25, 0.75);
+  addBox(x, s * 0.35, z, s, s * 0.7, s, rand() < 0.6 ? 0x778089 : 0xd8e4ec, rand() * Math.PI);
+  if (rand() < 0.55) addBox(x, s * 0.75, z, s * 0.9, 0.18, s * 0.9, 0xe8eef3);
+}
+
+// Build the static voxel batches after all procedural pieces have been queued.
+const solidMesh = buildInstances(solid, new THREE.MeshStandardMaterial({
+  color: 0xffffff, roughness: 0.82, metalness: 0.02
+}));
+const glowMesh = buildInstances(glow, new THREE.MeshBasicMaterial({
+  color: 0xffffff, toneMapped: false
+}), false);
+
+// A handful of real lights make the window glow spill onto nearby snow.
+const warmLights = [
+  [-16, 3, -12], [16, 3, -15], [-15, 3, 18], [15, 3, 19], [-10, 3, 12], [11, 3, 14]
+];
+for (const [x, y, z] of warmLights) {
+  const light = new THREE.PointLight(0xffb45f, 24, 18, 2);
+  light.position.set(x, y, z);
+  scene.add(light);
+}
+
+// The tiny train is a separate articulated group so it can travel back and forth.
+const train = new THREE.Group();
+train.position.set(10, 6.78, BRIDGE_Z);
+scene.add(train);
+const trainMaterials = new Map();
+function trainMaterial(color, isGlow) {
+  const key = color + ':' + isGlow;
+  if (!trainMaterials.has(key)) {
+    trainMaterials.set(key, isGlow
+      ? new THREE.MeshBasicMaterial({ color, toneMapped: false })
+      : new THREE.MeshStandardMaterial({ color, roughness: 0.65, metalness: 0.12 }));
+  }
+  return trainMaterials.get(key);
+}
+function trainPart(parent, x, y, z, sx, sy, sz, color, isGlow = false) {
+  const mesh = new THREE.Mesh(boxGeometry, trainMaterial(color, isGlow));
+  mesh.position.set(x, y, z);
+  mesh.scale.set(sx, sy, sz);
+  mesh.castShadow = !isGlow;
+  mesh.receiveShadow = true;
+  parent.add(mesh);
+}
+function trainCar(offset, kind) {
+  const car = new THREE.Group();
+  car.position.x = offset;
+  const bodyColor = kind === 0 ? 0xb84e42 : (kind === 1 ? 0x376b67 : 0xc18a45);
+  const roofColor = kind === 0 ? 0x3b3540 : 0x4b4144;
+  trainPart(car, 0, 1.25, 0, 4, 2.1, 2.4, bodyColor);
+  trainPart(car, 0, 2.4, 0, 3.7, 0.35, 2.25, roofColor);
+  trainPart(car, 0, 0.55, 0, 3.6, 0.35, 2.0, 0x292c39);
+  for (const x of [-1.25, 1.25]) for (const z of [-1.25, 1.25]) {
+    trainPart(car, x, 0.42, z, 0.68, 0.68, 0.35, 0x1d2330);
+  }
+  for (const x of [-1.15, 0.15, 1.35]) for (const z of [-1.23, 1.23]) {
+    trainPart(car, x, 1.55, z, 0.7, 0.75, 0.1, 0xffd18a, true);
+  }
+  trainPart(car, 0, 0.85, 1.25, 3.8, 0.18, 0.12, 0xe0b36d);
+  if (kind === 0) {
+    trainPart(car, 1.55, 3.0, 0, 0.65, 1.25, 0.65, 0x2d2c38);
+    trainPart(car, 1.55, 3.68, 0, 0.9, 0.18, 0.9, 0x202531);
+    trainPart(car, 3.55, 1.45, 0, 0.16, 0.55, 0.75, 0xffe2a0, true);
+    trainPart(car, -2.05, 1.3, 0, 0.12, 0.35, 0.4, 0xe75c4f, true);
+  } else {
+    trainPart(car, 0, 2.85, 0, 1.1, 0.65, 1.1, 0xded5c2);
+  }
+  train.add(car);
+}
+trainCar(1.5, 0);
+trainCar(-3.0, 1);
+trainCar(-7.5, 2);
+const trainHeadlight = new THREE.PointLight(0xffd08a, 9, 11, 2);
+trainHeadlight.position.set(3.8, 1.5, 0);
+train.add(trainHeadlight);
+
+// Chimney smoke is one instanced particle system, not dozens of draw calls.
+const smokeParticles = [];
+const smokeMesh = new THREE.InstancedMesh(
+  boxGeometry,
+  new THREE.MeshLambertMaterial({ color: 0xb9c1d0, transparent: true, opacity: 0.32, depthWrite: false }),
+  smokeSources.length * 11
+);
+smokeMesh.frustumCulled = false;
+smokeMesh.renderOrder = 2;
+scene.add(smokeMesh);
+smokeSources.forEach((source, sourceIndex) => {
+  for (let j = 0; j < 11; j++) {
+    smokeParticles.push({
+      source, sourceIndex, phase: rand(), speed: range(0.055, 0.095),
+      drift: range(-1, 1), size: range(0.22, 0.42)
+    });
+  }
+});
+function updateSmoke(time) {
+  smokeParticles.forEach((p, i) => {
+    const progress = (time * p.speed + p.phase) % 1;
+    const source = p.source;
+    dummy.position.set(
+      source.x + p.drift * progress * 2.2 + progress * 1.1,
+      source.y + progress * 7.5,
+      source.z + Math.sin(time * 0.7 + p.phase * 8) * progress * 0.8
+    );
+    dummy.rotation.set(0, time * 0.15 + p.phase * 4, 0);
+    const s = p.size + progress * 0.75;
+    dummy.scale.set(s, s, s);
+    dummy.updateMatrix();
+    smokeMesh.setMatrixAt(i, dummy.matrix);
+  });
+  smokeMesh.instanceMatrix.needsUpdate = true;
+}
+
+// Falling snow uses a lightweight points cloud and wraps continuously overhead.
+const snowCount = 720;
+const snowPositions = new Float32Array(snowCount * 3);
+const snowSpeeds = new Float32Array(snowCount);
+for (let i = 0; i < snowCount; i++) {
+  snowPositions[i * 3] = range(-58, 58);
+  snowPositions[i * 3 + 1] = range(0, 46);
+  snowPositions[i * 3 + 2] = range(-50, 58);
+  snowSpeeds[i] = range(0.8, 2.2);
+}
+const snowGeometry = new THREE.BufferGeometry();
+snowGeometry.setAttribute('position', new THREE.BufferAttribute(snowPositions, 3));
+const snow = new THREE.Points(snowGeometry, new THREE.PointsMaterial({
+  color: 0xeaf4ff, size: 0.16, transparent: true, opacity: 0.82, depthWrite: false
+}));
+snow.frustumCulled = false;
+scene.add(snow);
+function updateSnow(dt, time) {
+  for (let i = 0; i < snowCount; i++) {
+    const index = i * 3;
+    snowPositions[index + 1] -= snowSpeeds[i] * dt;
+    snowPositions[index] += Math.sin(time * 0.7 + i) * dt * 0.16;
+    if (snowPositions[index + 1] < 0) {
+      snowPositions[index + 1] = range(38, 48);
+      snowPositions[index] = range(-58, 58);
+      snowPositions[index + 2] = range(-50, 58);
+    }
+  }
+  snowGeometry.attributes.position.needsUpdate = true;
+}
+
+function updateTrain(time) {
+  const span = 18;
+  const cycle = (time * 3.0 + 28) % (span * 4);
+  if (cycle < span * 2) {
+    train.position.x = -span + cycle;
+    train.rotation.y = 0;
+  } else {
+    train.position.x = span - (cycle - span * 2);
+    train.rotation.y = Math.PI;
+  }
+}
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+window.addEventListener('keydown', event => {
+  if (event.code === 'KeyH') document.body.classList.toggle('hide-ui');
+  if (event.code === 'Space') {
+    event.preventDefault();
+    controls.autoRotate = !controls.autoRotate;
+  }
+});
+
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const time = clock.elapsedTime;
+  controls.update();
+  updateTrain(time);
+  updateSmoke(time);
+  updateSnow(dt, time);
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>

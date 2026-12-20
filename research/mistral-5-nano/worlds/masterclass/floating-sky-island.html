@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Floating Sky Island — Voxel Realm</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+  body {
+    background: linear-gradient(180deg, #397fb4 0%, #79b9d7 38%, #c4e3e8 70%, #f2d2b5 100%);
+    font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+  #scene { position: fixed; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  #scene:active { cursor: grabbing; }
+  #vignette { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 42%, transparent 42%, rgba(19, 40, 70, .16) 100%); }
+  .hud { position: fixed; z-index: 2; pointer-events: none; transition: opacity .35s ease, transform .35s ease; }
+  #title { top: 28px; left: 32px; color: #fff; text-shadow: 0 2px 18px rgba(17, 50, 80, .35); }
+  #title .eyebrow { font-size: 10px; font-weight: 800; letter-spacing: .28em; opacity: .78; margin-bottom: 8px; }
+  #title h1 { margin: 0; font-size: clamp(22px, 3.2vw, 42px); line-height: .98; letter-spacing: -.045em; font-weight: 850; }
+  #title p { margin: 10px 0 0; font-size: 12px; letter-spacing: .08em; opacity: .82; }
+  #badge { top: 30px; right: 32px; text-align: right; color: #fff; text-shadow: 0 2px 12px rgba(20, 60, 90, .3); }
+  #badge .live { display: inline-flex; align-items: center; gap: 8px; font-size: 10px; font-weight: 800; letter-spacing: .18em; }
+  #badge .dot { width: 7px; height: 7px; border-radius: 50%; background: #ffe49a; box-shadow: 0 0 14px #ffe49a; }
+  #badge .count { margin-top: 8px; font-size: 11px; opacity: .75; letter-spacing: .1em; }
+  #help { left: 32px; bottom: 26px; color: rgba(255,255,255,.82); font-size: 11px; letter-spacing: .06em; text-shadow: 0 2px 10px rgba(20, 60, 90, .35); }
+  #help span { display: inline-block; margin-right: 18px; }
+  #help b { color: #fff; font-weight: 800; }
+  #loading { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; pointer-events: none; color: #fff; background: #477fa5; transition: opacity .6s ease; font-size: 12px; letter-spacing: .22em; }
+  #loading.done { opacity: 0; }
+  #fallback { display: none; position: fixed; inset: 0; z-index: 6; place-items: center; padding: 30px; color: white; background: #315b79; text-align: center; }
+  body.hide-ui .hud { opacity: 0; transform: translateY(-5px); }
+  @media (max-width: 600px) {
+    #title { top: 20px; left: 20px; }
+    #badge { top: 22px; right: 20px; }
+    #help { left: 20px; bottom: 18px; font-size: 10px; }
+    #help span { margin-right: 10px; }
+  }
+</style>
+</head>
+<body>
+<canvas id="scene" aria-label="Interactive voxel floating sky island"></canvas>
+<div id="vignette"></div>
+<div id="title" class="hud">
+  <div class="eyebrow">ANOTHER WORLD / 03</div>
+  <h1>Floating<br>Sky Island</h1>
+  <p>A little realm above the ordinary.</p>
+</div>
+<div id="badge" class="hud">
+  <div class="live"><span class="dot"></span> LIVE VOXEL WORLD</div>
+  <div class="count" id="voxel-count">BUILDING…</div>
+</div>
+<div id="help" class="hud">
+  <span><b>DRAG</b> ORBIT</span><span><b>SCROLL</b> ZOOM</span><span><b>SPACE</b> PAUSE</span><span><b>H</b> HIDE UI</span>
+</div>
+<div id="loading">ASSEMBLING THE ISLAND…</div>
+<div id="fallback">This little world needs WebGL to float.<br>Please try a browser with hardware acceleration enabled.</div>
+<script>
+(() => {
+  'use strict';
+
+  const canvas = document.getElementById('scene');
+  const gl = canvas.getContext('webgl', { antialias: true, alpha: true, premultipliedAlpha: false });
+  if (!gl) {
+    document.getElementById('loading').style.display = 'none';
+    document.getElementById('fallback').style.display = 'grid';
+    return;
+  }
+
+  // A tiny, dependency-free voxel renderer. All geometry is generated here.
+  const vertexSource = `
+    attribute vec3 aPosition;
+    attribute vec3 aColor;
+    attribute vec3 aNormal;
+    attribute float aFlow;
+    attribute float aPhase;
+    uniform mat4 uProjection;
+    uniform mat4 uView;
+    uniform mat4 uModel;
+    uniform float uTime;
+    varying vec3 vColor;
+    varying vec3 vNormal;
+    varying float vDepth;
+    void main() {
+      vec3 p = aPosition;
+      if (aFlow > 0.5) {
+        p.y = aPosition.y - mod(uTime * 5.0 + aPhase, 18.0);
+      }
+      vec4 world = uModel * vec4(p, 1.0);
+      vec4 view = uView * world;
+      gl_Position = uProjection * view;
+      vColor = aColor;
+      vNormal = normalize(mat3(uModel) * aNormal);
+      vDepth = -view.z;
+    }
+  `;
+  const fragmentSource = `
+    precision mediump float;
+    varying vec3 vColor;
+    varying vec3 vNormal;
+    varying float vDepth;
+    void main() {
+      vec3 n = normalize(vNormal);
+      float sun = max(dot(n, normalize(vec3(-0.45, 0.85, 0.55))), 0.0);
+      float rim = max(dot(n, normalize(vec3(0.7, 0.15, -0.6))), 0.0);
+      vec3 color = vColor * (0.57 + sun * 0.43 + rim * 0.08);
+      float fog = smoothstep(38.0, 82.0, vDepth) * 0.58;
+      color = mix(color, vec3(0.69, 0.84, 0.91), fog);
+      gl_FragColor = vec4(color, 1.0);
+    }
+  `;
+
+  function shader(type, source) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, source);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      throw new Error(gl.getShaderInfoLog(s) || 'Shader compilation failed');
+    }
+    return s;
+  }
+  const program = gl.createProgram();
+  gl.attachShader(program, shader(gl.VERTEX_SHADER, vertexSource));
+  gl.attachShader(program, shader(gl.FRAGMENT_SHADER, fragmentSource));
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    throw new Error(gl.getProgramInfoLog(program) || 'Shader link failed');
+  }
+  gl.useProgram(program);
+  const loc = {
+    position: gl.getAttribLocation(program, 'aPosition'),
+    color: gl.getAttribLocation(program, 'aColor'),
+    normal: gl.getAttribLocation(program, 'aNormal'),
+    flow: gl.getAttribLocation(program, 'aFlow'),
+    phase: gl.getAttribLocation(program, 'aPhase'),
+    projection: gl.getUniformLocation(program, 'uProjection'),
+    view: gl.getUniformLocation(program, 'uView'),
+    model: gl.getUniformLocation(program, 'uModel'),
+    time: gl.getUniformLocation(program, 'uTime')
+  };
+
+  const colorCache = new Map();
+  function rgb(hex) {
+    if (Array.isArray(hex)) return hex;
+    if (!colorCache.has(hex)) {
+      const n = parseInt(hex.slice(1), 16);
+      colorCache.set(hex, [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]);
+    }
+    return colorCache.get(hex);
+  }
+  function hash(x, y, z) {
+    const n = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453;
+    return n - Math.floor(n);
+  }
+  function tint(color, amount, x, y, z) {
+    const c = rgb(color);
+    const f = 1 + (hash(x, y, z) - 0.5) * amount;
+    return [Math.min(1, c[0] * f), Math.min(1, c[1] * f), Math.min(1, c[2] * f)];
+  }
+  function pick(list, n) { return list[Math.floor(n * list.length) % list.length]; }
+
+  const faces = [
+    { n: [0, 0, 1], v: [[-1,-1,1], [1,-1,1], [1,1,1], [-1,1,1]] },
+    { n: [0, 0, -1], v: [[1,-1,-1], [-1,-1,-1], [-1,1,-1], [1,1,-1]] },
+    { n: [1, 0, 0], v: [[1,-1,1], [1,-1,-1], [1,1,-1], [1,1,1]] },
+    { n: [-1, 0, 0], v: [[-1,-1,-1], [-1,-1,1], [-1,1,1], [-1,1,-1]] },
+    { n: [0, 1, 0], v: [[-1,1,1], [1,1,1], [1,1,-1], [-1,1,-1]] },
+    { n: [0, -1, 0], v: [[-1,-1,-1], [1,-1,-1], [1,-1,1], [-1,-1,1]] }
+  ];
+  let voxelCount = 0;
+  class Batch {
+    constructor() {
+      this.p = []; this.c = []; this.n = []; this.f = []; this.ph = [];
+    }
+    cube(x, y, z, color, size = 1, flow = 0, phase = 0, variation = 0.1) {
+      const s = Array.isArray(size) ? size : [size, size, size];
+      const col = tint(color, variation, x, y, z);
+      voxelCount++;
+      for (const face of faces) {
+        const ids = [0, 1, 2, 0, 2, 3];
+        for (const id of ids) {
+          const v = face.v[id];
+          this.p.push(x + v[0] * s[0] * 0.5, y + v[1] * s[1] * 0.5, z + v[2] * s[2] * 0.5);
+          this.c.push(col[0], col[1], col[2]);
+          this.n.push(face.n[0], face.n[1], face.n[2]);
+          this.f.push(flow);
+          this.ph.push(phase);
+        }
+      }
+    }
+  }
+
+  function makeMesh(batch) {
+    const mesh = { count: batch.p.length / 3, buffers: {} };
+    const attrs = [
+      ['position', batch.p, 3], ['color', batch.c, 3], ['normal', batch.n, 3],
+      ['flow', batch.f, 1], ['phase', batch.ph, 1]
+    ];
+    for (const [name, data, size] of attrs) {
+      const buffer = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+      mesh.buffers[name] = { buffer, size };
+    }
+    return mesh;
+  }
+
+  function bindMesh(mesh) {
+    for (const name of ['position', 'color', 'normal', 'flow', 'phase']) {
+      const b = mesh.buffers[name];
+      const attribute = loc[name];
+      gl.bindBuffer(gl.ARRAY_BUFFER, b.buffer);
+      gl.enableVertexAttribArray(attribute);
+      gl.vertexAttribPointer(attribute, b.size, gl.FLOAT, false, 0, 0);
+    }
+  }
+
+  // Column-major matrix helpers.
+  function identity() { return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]); }
+  function multiply(a, b) {
+    const out = new Float32Array(16);
+    for (let col = 0; col < 4; col++) for (let row = 0; row < 4; row++) {
+      out[col * 4 + row] = a[row] * b[col * 4] + a[4 + row] * b[col * 4 + 1] + a[8 + row] * b[col * 4 + 2] + a[12 + row] * b[col * 4 + 3];
+    }
+    return out;
+  }
+  function perspective(fov, aspect, near, far) {
+    const f = 1 / Math.tan(fov / 2), nf = 1 / (near - far);
+    return new Float32Array([f / aspect,0,0,0, 0,f,0,0, 0,0,(far + near) * nf,-1, 0,0,2 * far * near * nf,0]);
+  }
+  function normalize(v) {
+    const l = Math.hypot(v[0], v[1], v[2]) || 1;
+    return [v[0] / l, v[1] / l, v[2] / l];
+  }
+  function cross(a, b) { return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]; }
+  function dot(a, b) { return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]; }
+  function lookAt(eye, target, up) {
+    const z = normalize([eye[0]-target[0], eye[1]-target[1], eye[2]-target[2]]);
+    const x = normalize(cross(up, z));
+    const y = cross(z, x);
+    return new Float32Array([x[0],y[0],z[0],0, x[1],y[1],z[1],0, x[2],y[2],z[2],0, -dot(x,eye),-dot(y,eye),-dot(z,eye),1]);
+  }
+  function translation(x, y, z) {
+    const m = identity(); m[12] = x; m[13] = y; m[14] = z; return m;
+  }
+  function rotationZ(a) {
+    const c = Math.cos(a), s = Math.sin(a);
+    return new Float32Array([c,s,0,0, -s,c,0,0, 0,0,1,0, 0,0,0,1]);
+  }
+
+  const C = {
+    grass: ['#78b84b', '#8ccd58', '#62a344', '#a0d45e', '#6db54e'],
+    dirt: ['#9b6543', '#805039', '#b27a4c', '#8b5b3e'],
+    stone: ['#68737c', '#7e8890', '#586674', '#929a9c', '#707b83'],
+    darkStone: ['#46596a', '#536575', '#3e5062'],
+    path: ['#c7b78e', '#d5c49a', '#b7a77f'],
+    wood: ['#79503a', '#966343', '#5e4035', '#ad7750'],
+    leaf: ['#3d9b58', '#55b85e', '#2f8150', '#77c96a', '#a0d46b'],
+    gold: ['#f6c85f', '#ffdc78', '#d99b45'],
+    glow: '#ffe69a',
+    water: ['#36b9d4', '#55d4e2', '#279fc5', '#8ce8e5'],
+    foam: ['#e5fbf3', '#c7f2ed', '#ffffff'],
+    roof: ['#347f8c', '#438f98', '#2c6c7e', '#5aa3a4'],
+    red: ['#c65b4d', '#df7657', '#a84745'],
+    cream: ['#f2dfb5', '#fff0c9', '#dfc99e'],
+    brass: ['#b88745', '#d6a45c', '#8e653c'],
+    cloud: ['#f4f5e9', '#e5f0eb', '#ffffff', '#d7e8e7']
+  };
+
+  function radiusAt(a) { return 11.4 + Math.sin(a * 3 + 0.4) * 1.05 + Math.sin(a * 7) * 0.55; }
+  function heightAt(x, z) {
+    let h = Math.round(0.8 + Math.sin(x * 0.32 + z * 0.18) * 1.05 + Math.cos(z * 0.42 - x * 0.15) * 0.65);
+    // Small level courtyards keep the architecture grounded.
+    if (Math.abs(x + 4) <= 3 && Math.abs(z + 2) <= 3) h = 1;
+    if (Math.abs(x - 4) <= 3 && Math.abs(z + 4) <= 3) h = 1;
+    return h;
+  }
+  function edgePoint(a) {
+    const r = radiusAt(a);
+    return { x: Math.round(Math.cos(a) * r), z: Math.round(Math.sin(a) * r) };
+  }
+
+  const world = new Batch();
+
+  // The island is a solid, irregular stack of grass, soil, and stone columns.
+  for (let x = -14; x <= 14; x++) for (let z = -14; z <= 14; z++) {
+    const d = Math.hypot(x, z), a = Math.atan2(z, x), r = radiusAt(a);
+    if (d > r) continue;
+    const h = heightAt(x, z);
+    const depth = Math.floor(3 + (r - d) * 0.72 + 1.5 * (0.5 + 0.5 * Math.sin(x * 1.7 + z * 1.3)));
+    const path = (Math.abs(z - 2) < 0.8 && x >= -5 && x <= 11) || (Math.abs(x + 4) < 0.8 && z >= -1 && z <= 5);
+    for (let y = -depth; y <= h; y++) {
+      let color;
+      if (y === h) color = path ? pick(C.path, hash(x, y, z)) : pick(C.grass, hash(x, y, z));
+      else if (y >= h - 2) color = pick(C.dirt, hash(x, y, z));
+      else color = pick(y < -5 ? C.darkStone : C.stone, hash(x, y, z));
+      world.cube(x, y, z, color, 1, 0, 0, 0.13);
+    }
+    if (d < r - 2 && hash(x, 2, z) > 0.86) {
+      world.cube(x, -depth - 1, z, pick(C.darkStone, hash(x, 3, z)), [1.1, 1.4, 1.1], 0, 0, 0.18);
+    }
+  }
+
+  // Cobbled courtyards and tiny flowers make the terrain feel inhabited.
+  for (let i = 0; i < 34; i++) {
+    const a = hash(i, 8, 2) * Math.PI * 2, r = 3 + hash(i, 9, 4) * 7;
+    const x = Math.round(Math.cos(a) * r), z = Math.round(Math.sin(a) * r);
+    if (Math.hypot(x, z) > radiusAt(Math.atan2(z, x)) - 1) continue;
+    const h = heightAt(x, z);
+    if (hash(i, 4, 7) > 0.42) {
+      world.cube(x, h + 0.72, z, pick(['#f5d76e', '#f28c79', '#f7eee0', '#b6d8ff'], hash(i, 2, 3)), [0.22, 0.35, 0.22], 0, 0, 0.05);
+      world.cube(x, h + 0.54, z, '#5b9b4c', [0.12, 0.3, 0.12], 0, 0, 0.05);
+    } else {
+      world.cube(x, h + 0.65, z, pick(C.stone, hash(i, 5, 6)), [0.65, 0.35, 0.65], 0, 0, 0.15);
+    }
+  }
+
+  // Ancient tower: rounded stone shell, glowing windows, stepped turquoise roof.
+  const towerX = -4, towerZ = -2, towerBase = heightAt(towerX, towerZ) + 1;
+  for (let y = 0; y < 8; y++) for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+    const d = Math.hypot(dx, dz);
+    if (d > 2.35 || (d < 1.12 && y !== 0 && y !== 7)) continue;
+    let color = pick(y % 3 === 0 ? C.darkStone : C.stone, hash(dx, y, dz));
+    if (dz === 2 && dx === 0 && (y === 3 || y === 5)) color = C.glow;
+    if (dx === 2 && dz === 0 && y === 4) color = C.glow;
+    if (dz === 2 && dx === 0 && y < 2) color = pick(C.wood, hash(dx, y, dz));
+    world.cube(towerX + dx, towerBase + y, towerZ + dz, color, 1, 0, 0, 0.12);
+  }
+  for (let level = 0; level < 4; level++) {
+    const radius = 2.55 - level * 0.55;
+    for (let dx = -3; dx <= 3; dx++) for (let dz = -3; dz <= 3; dz++) {
+      if (dx * dx + dz * dz <= radius * radius) world.cube(towerX + dx, towerBase + 8 + level, towerZ + dz, pick(C.roof, hash(dx, level, dz)), 1, 0, 0, 0.12);
+    }
+  }
+  world.cube(towerX, towerBase + 12, towerZ, C.gold[0], [0.35, 1.1, 0.35]);
+  world.cube(towerX + 0.55, towerBase + 12.45, towerZ, C.red[0], [0.9, 0.55, 0.12]);
+  world.cube(towerX + 1.05, towerBase + 12.45, towerZ, C.red[1], [0.35, 0.55, 0.12]);
+
+  // Windmill tower and its separately rotating four-blade rotor.
+  const millX = 4, millZ = -4, millBase = heightAt(millX, millZ) + 1;
+  for (let y = 0; y < 7; y++) for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+    const d = Math.hypot(dx, dz);
+    if (d > 1.95 || (d < 0.95 && y !== 0 && y !== 6)) continue;
+    let color = pick(C.cream, hash(dx, y, dz));
+    if (dz === 2 && dx === 0 && (y === 2 || y === 4)) color = C.glow;
+    if (dz === 2 && dx === 0 && y < 2) color = pick(C.wood, hash(dx, y, dz));
+    world.cube(millX + dx, millBase + y, millZ + dz, color, 1, 0, 0, 0.08);
+  }
+  for (let level = 0; level < 3; level++) {
+    const radius = 2.1 - level * 0.6;
+    for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+      if (dx * dx + dz * dz <= radius * radius) world.cube(millX + dx, millBase + 7 + level, millZ + dz, pick(C.red, hash(dx, level, dz)), 1, 0, 0, 0.1);
+    }
+  }
+  const rotor = new Batch();
+  rotor.cube(0, 0, 0, C.brass[1], [0.8, 0.8, 0.65]);
+  for (let blade = 0; blade < 4; blade++) {
+    const a = blade * Math.PI / 2, ca = Math.cos(a), sa = Math.sin(a);
+    for (let r = 1; r <= 5; r++) rotor.cube(ca * r, sa * r, 0, pick(C.wood, hash(blade, r, 1)), [0.42, 0.42, 0.38], 0, 0, 0.08);
+    for (let r = 2; r <= 5; r++) {
+      const side = r % 2 ? 1 : -1;
+      rotor.cube(ca * r - sa * 0.62 * side, sa * r + ca * 0.62 * side, 0.03, pick(C.cream, hash(blade, r, 2)), [0.82, 0.46, 0.24], 0, 0, 0.08);
+    }
+  }
+  const rotorMesh = makeMesh(rotor);
+  const rotorCenter = [millX, millBase + 6, millZ + 2.15];
+
+  // Lush, chunky trees with exposed trunks and branching crowns.
+  function tree(x, z, size) {
+    const base = heightAt(x, z) + 1;
+    const trunkHeight = 3 + size;
+    for (let y = 0; y < trunkHeight; y++) world.cube(x, base + y, z, pick(C.wood, hash(x, y, z)), [0.62, 1, 0.62], 0, 0, 0.16);
+    const cy = base + trunkHeight;
+    world.cube(x + 1, cy - 1, z, C.wood[1], [1.4, 0.45, 0.45]);
+    world.cube(x - 1, cy - 0.5, z + 1, C.wood[0], [0.45, 0.45, 1.4]);
+    for (let dx = -2; dx <= 2; dx++) for (let dy = -1; dy <= 2; dy++) for (let dz = -2; dz <= 2; dz++) {
+      const d = dx * dx + dz * dz + dy * dy * 0.8;
+      if (d > 5.2 || hash(dx + x, dy + cy, dz + z) < 0.13) continue;
+      world.cube(x + dx, cy + dy, z + dz, pick(C.leaf, hash(dx + 4, dy + 8, dz + 2)), [1.05, 1.05, 1.05], 0, 0, 0.18);
+    }
+    world.cube(x, cy + 2, z, '#a8d96a', [1.1, 1.1, 1.1]);
+  }
+  tree(-7, 3, 1);
+  tree(1, 5, 2);
+  tree(7, 1, 1);
+  tree(-1, -7, 1);
+  tree(7, -7, 1);
+
+  // Vines and hanging roots spill over the irregular cliff edges.
+  for (let i = 0; i < 28; i++) {
+    const a = i / 28 * Math.PI * 2 + 0.13;
+    const e = edgePoint(a), h = heightAt(e.x, e.z);
+    const length = 3 + Math.floor(hash(i, 2, 9) * 6);
+    for (let j = 0; j < length; j++) {
+      const x = e.x + Math.sin(j * 0.9 + i) * 0.18;
+      const z = e.z + Math.cos(j * 0.7 + i) * 0.18;
+      world.cube(x, h - 1 - j * 0.72, z, j % 3 === 0 ? C.leaf[2] : C.wood[0], [0.22, 0.72, 0.22], 0, 0, 0.16);
+      if (j % 3 === 1) world.cube(x + 0.25, h - 1 - j * 0.72, z, C.leaf[1], [0.38, 0.3, 0.38], 0, 0, 0.12);
+    }
+  }
+
+  // Waterfalls: a bright sheet, falling foam voxels, and a soft misty landing.
+  const water = new Batch();
+  function waterfall(angle) {
+    const e = edgePoint(angle), top = heightAt(e.x, e.z) + 0.7;
+    const length = 18;
+    for (let i = 0; i < 11; i++) {
+      const t = i / 10;
+      const x = Math.round(e.x * (1 - t)), z = Math.round(e.z * (1 - t));
+      const y = heightAt(x, z) + 0.62;
+      water.cube(x, y, z, pick(C.water, hash(i, angle, 2)), [0.82, 0.18, 0.82], 0, 0, 0.08);
+    }
+    for (let i = 0; i < length; i++) {
+      const y = top - i;
+      water.cube(e.x, y, e.z, pick(C.water, hash(i, angle, 5)), [0.78, 1.02, 0.78], 0, 0, 0.1);
+      if (i % 2 === 0) water.cube(e.x + 0.42, y, e.z + 0.08, C.foam[1], [0.18, 1, 0.28], 0, 0, 0.06);
+    }
+    for (let i = 0; i < 22; i++) {
+      const phase = hash(i, angle, 11) * length;
+      const x = e.x + (hash(i, 4, angle) - 0.5) * 1.25;
+      const z = e.z + (hash(i, 7, angle) - 0.5) * 0.85;
+      water.cube(x, top, z, i % 3 === 0 ? C.foam[0] : C.water[1], [0.18, 0.42, 0.18], 1, phase, 0.05);
+    }
+    for (let i = 0; i < 12; i++) {
+      const x = e.x + (hash(i, 1, 4) - 0.5) * 3.2;
+      const z = e.z + (hash(i, 3, 6) - 0.5) * 2.2;
+      const y = top - length + hash(i, 5, 8) * 1.5;
+      water.cube(x, y, z, pick(C.foam, hash(i, 2, 2)), [0.65 + hash(i, 4, 1), 0.45, 0.65], 0, 0, 0.06);
+    }
+  }
+  waterfall(1.02);
+  waterfall(0.10);
+  waterfall(2.38);
+  const waterMesh = makeMesh(water);
+
+  // A wooden dock reaches from the island to the airship's gondola.
+  for (let x = 10; x <= 14; x++) {
+    world.cube(x, 2.65, 5, pick(C.wood, hash(x, 1, 5)), [0.92, 0.28, 1.2], 0, 0, 0.12);
+    if (x % 2 === 0) {
+      world.cube(x, 1.75, 4.55, C.wood[2], [0.22, 1.8, 0.22]);
+      world.cube(x, 1.75, 5.45, C.wood[2], [0.22, 1.8, 0.22]);
+    }
+  }
+  for (let z = 4; z <= 6; z++) world.cube(14.7, 3.15, z, C.brass[0], [0.18, 0.18, 0.9]);
+
+  // Steampunk airship: striped envelope, wooden gondola, brass trim, and ropes.
+  const ship = new Batch();
+  function ellipsoid(batch, cx, cy, cz, rx, ry, rz, colorFn, inner = 0.2) {
+    for (let dx = -Math.ceil(rx); dx <= Math.ceil(rx); dx++) for (let dy = -Math.ceil(ry); dy <= Math.ceil(ry); dy++) for (let dz = -Math.ceil(rz); dz <= Math.ceil(rz); dz++) {
+      const q = (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry) + (dz * dz) / (rz * rz);
+      if (q > 1.08 || q < inner) continue;
+      batch.cube(cx + dx, cy + dy, cz + dz, colorFn(dx, dy, dz), 1, 0, 0, 0.1);
+    }
+  }
+  ellipsoid(ship, 16, 10, 3, 3.35, 2.8, 5.65, (dx, dy, dz) => {
+    const stripe = Math.floor((dz + 6) / 1.55) % 3;
+    if (dz === -2 || dz === 2) return pick(C.brass, hash(dx, dy, dz));
+    return stripe === 0 ? pick(C.cream, hash(dx, dy, dz)) : stripe === 1 ? pick(C.red, hash(dx, dy, dz)) : pick(C.gold, hash(dx, dy, dz));
+  }, 0.48);
+  ellipsoid(ship, 16, 4.8, 3, 2.3, 1.5, 4.8, (dx, dy, dz) => {
+    if (dy < -0.5) return pick(C.wood, hash(dx, dy, dz));
+    if (dy > 0.5) return pick(C.brass, hash(dx, dy, dz));
+    return pick(['#80513b', '#9b6542', '#6d4638'], hash(dx, dy, dz));
+  }, 0.28);
+  // Gondola deck, cabin windows, keel, and rails.
+  for (let x = 14; x <= 18; x++) for (let z = -1; z <= 7; z++) ship.cube(x, 6.35, z, pick(C.wood, hash(x, 2, z)), [0.9, 0.22, 0.9], 0, 0, 0.1);
+  for (const side of [-1, 1]) for (let z = 0; z <= 6; z += 2) {
+    ship.cube(16 + side * 2.15, 5.05, z, C.glow, [0.22, 0.55, 0.62], 0, 0, 0.04);
+    ship.cube(16 + side * 2.15, 6.95, z, C.brass[1], [0.16, 1.2, 0.16], 0, 0, 0.06);
+  }
+  for (let z = -1; z <= 7; z += 2) for (const x of [14.4, 17.6]) {
+    for (let y = 7; y <= 9; y++) ship.cube(x, y, z, C.brass[0], [0.12, 0.9, 0.12], 0, 0, 0.05);
+  }
+  ship.cube(16, 3.15, 3, C.brass[2], [1.1, 0.45, 6.8]);
+  ship.cube(16, 4.8, 8.15, C.brass[1], [0.85, 0.85, 0.85]);
+  ship.cube(16, 11.9, 3, C.gold[0], [0.35, 1.1, 0.35]);
+  // A small smokestack and its copper cap.
+  for (let y = 7; y <= 9; y++) ship.cube(17.8, y, 1.5, C.darkStone[0], [0.45, 0.9, 0.45]);
+  ship.cube(17.8, 9.55, 1.5, C.brass[1], [0.65, 0.25, 0.65]);
+  const shipMesh = makeMesh(ship);
+
+  const propeller = new Batch();
+  propeller.cube(0, 0, 0, C.gold[0], [0.65, 0.65, 0.55]);
+  for (let blade = 0; blade < 4; blade++) {
+    const a = blade * Math.PI / 2, ca = Math.cos(a), sa = Math.sin(a);
+    for (let r = 1; r <= 3; r++) propeller.cube(ca * r, sa * r, 0, r === 3 ? C.cream[0] : C.wood[1], [0.55, 0.32, 0.22], 0, 0, 0.08);
+  }
+  const propellerMesh = makeMesh(propeller);
+
+  // Smaller floating islets add depth and a sense of scale.
+  function miniIslet(cx, cy, cz, radius) {
+    for (let dx = -Math.ceil(radius); dx <= Math.ceil(radius); dx++) for (let dz = -Math.ceil(radius); dz <= Math.ceil(radius); dz++) {
+      const d = Math.hypot(dx, dz);
+      if (d > radius) continue;
+      const top = cy + Math.round(hash(dx, 2, dz) * 1.2);
+      world.cube(cx + dx, top, cz + dz, pick(C.grass, hash(dx, 3, dz)), 1, 0, 0, 0.14);
+      for (let y = 1; y <= 3 + Math.floor((radius - d) * 1.4); y++) world.cube(cx + dx, top - y, cz + dz, pick(C.stone, hash(dx, y, dz)), 1, 0, 0, 0.16);
+      if (hash(dx, 8, dz) > 0.72) world.cube(cx + dx, top - 4, cz + dz, C.wood[0], [0.2, 1.6, 0.2]);
+    }
+  }
+  miniIslet(-16, -3, 4, 2.6);
+  miniIslet(13, -7, -9, 2.1);
+  miniIslet(-12, 7, -11, 1.6);
+
+  // Clouds are individual voxel batches so they can drift independently.
+  function randomGenerator(seed) {
+    return () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  }
+  function cloudMesh(seed) {
+    const b = new Batch(), rnd = randomGenerator(seed);
+    const lobes = [[-2,0,0,2.1], [0,0.8,0,2.5], [2,0,0.3,2.0], [0,-0.4,1.1,1.8]];
+    for (let li = 0; li < lobes.length; li++) {
+      const [lx, ly, lz, r] = lobes[li];
+      for (let x = -3; x <= 3; x++) for (let y = -2; y <= 2; y++) for (let z = -2; z <= 2; z++) {
+        if ((x*x + y*y + z*z) / (r*r) > 1 || rnd() < 0.12) continue;
+        b.cube(lx + x, ly + y, lz + z, pick(C.cloud, rnd()), 1.05 + rnd() * 0.25, 0, 0, 0.05);
+      }
+    }
+    return makeMesh(b);
+  }
+  const cloudSpecs = [
+    { p: [-19, 9, -10], s: 1.15, phase: 0.2 },
+    { p: [19, 15, -13], s: 1.35, phase: 1.8 },
+    { p: [-17, -6, 12], s: 1.1, phase: 3.1 },
+    { p: [21, -3, 11], s: 1.25, phase: 4.4 },
+    { p: [-2, 18, -20], s: 1.5, phase: 2.4 },
+    { p: [3, -10, 17], s: 1.35, phase: 5.2 },
+    { p: [-24, 2, -2], s: 0.9, phase: 0.9 },
+    { p: [25, 7, -3], s: 1.0, phase: 3.8 }
+  ];
+  const clouds = cloudSpecs.map((spec, i) => ({ spec, mesh: cloudMesh(100 + i * 37) }));
+
+  // A few tiny birds, moving as one loose flock.
+  const birds = new Batch();
+  for (let i = 0; i < 5; i++) {
+    const x = i * 2.2, y = Math.sin(i * 1.7) * 0.7, z = (i % 2) * 1.4;
+    birds.cube(x, y, z, '#385a70', [0.32, 0.25, 0.45]);
+    birds.cube(x - 0.45, y + 0.25, z, '#f4e4bd', [0.75, 0.18, 0.25]);
+    birds.cube(x + 0.45, y + 0.25, z, '#f4e4bd', [0.75, 0.18, 0.25]);
+  }
+  const birdMesh = makeMesh(birds);
+
+  const staticMesh = makeMesh(world);
+  document.getElementById('voxel-count').textContent = voxelCount.toLocaleString() + ' VOXELS · ONE ISLAND';
+
+  // Camera and interaction.
+  const target = [1.5, 1.0, 0];
+  let theta = 0.78, phi = 0.43, distance = 49;
+  let dragging = false, lastX = 0, lastY = 0, paused = false;
+  let autoOrbit = true;
+  canvas.addEventListener('pointerdown', e => {
+    dragging = true; autoOrbit = false; lastX = e.clientX; lastY = e.clientY;
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    theta -= (e.clientX - lastX) * 0.006;
+    phi = Math.max(-0.18, Math.min(1.15, phi + (e.clientY - lastY) * 0.005));
+    lastX = e.clientX; lastY = e.clientY;
+  });
+  const endDrag = () => { dragging = false; };
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
+  canvas.addEventListener('wheel', e => {
+    e.preventDefault();
+    distance = Math.max(25, Math.min(82, distance + e.deltaY * 0.035));
+  }, { passive: false });
+  window.addEventListener('keydown', e => {
+    if (e.code === 'Space') { paused = !paused; e.preventDefault(); }
+    if (e.key.toLowerCase() === 'h') document.body.classList.toggle('hide-ui');
+  });
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.floor(window.innerWidth * dpr), h = Math.floor(window.innerHeight * dpr);
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    gl.viewport(0, 0, w, h);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LEQUAL);
+  gl.disable(gl.CULL_FACE);
+  gl.clearColor(0, 0, 0, 0);
+
+  function draw(mesh, model, time) {
+    gl.uniformMatrix4fv(loc.model, false, model);
+    gl.uniform1f(loc.time, time);
+    bindMesh(mesh);
+    gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+  }
+
+  let start = performance.now(), firstFrame = true;
+  function frame(now) {
+    const time = paused ? (frame.lastTime || 0) : (now - start) / 1000;
+    frame.lastTime = time;
+    if (autoOrbit && !dragging) theta += 0.00045;
+    resize();
+    const aspect = canvas.width / canvas.height;
+    const cp = Math.cos(phi), sp = Math.sin(phi);
+    const eye = [target[0] + distance * Math.sin(theta) * cp, target[1] + distance * sp, target[2] + distance * Math.cos(theta) * cp];
+    const projection = perspective(Math.PI / 4, aspect, 0.1, 180);
+    const view = lookAt(eye, target, [0, 1, 0]);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.uniformMatrix4fv(loc.projection, false, projection);
+    gl.uniformMatrix4fv(loc.view, false, view);
+    draw(staticMesh, identity(), time);
+    draw(waterMesh, identity(), time);
+    draw(shipMesh, identity(), time);
+    draw(rotorMesh, multiply(translation(rotorCenter[0], rotorCenter[1], rotorCenter[2]), rotationZ(time * 0.65)), time);
+    draw(propellerMesh, multiply(translation(16, 4.8, 9.15), rotationZ(time * 4.2)), time);
+    for (const cloud of clouds) {
+      const s = cloud.spec, drift = Math.sin(time * 0.12 + s.phase) * 1.4;
+      draw(cloud.mesh, translation(s.p[0] + drift, s.p[1] + Math.sin(time * 0.18 + s.phase) * 0.35, s.p[2]), time);
+    }
+    draw(birdMesh, translation(-10 + Math.sin(time * 0.16) * 3, 15 + Math.sin(time * 0.3) * 0.5, -8), time);
+    if (firstFrame) {
+      firstFrame = false;
+      document.getElementById('loading').classList.add('done');
+      setTimeout(() => { document.getElementById('loading').style.display = 'none'; }, 700);
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

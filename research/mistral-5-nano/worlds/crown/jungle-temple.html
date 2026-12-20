@@ -1,0 +1,721 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Jungle Temple — The Sunken Sanctuary</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #061a22; }
+  body { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  #world { position: fixed; inset: 0; display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+  #world:active { cursor: grabbing; }
+  #vignette { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 46%, transparent 42%, rgba(1,10,16,.18) 72%, rgba(1,8,14,.58) 100%); }
+  #ui { position: fixed; inset: 0; pointer-events: none; color: #e9f4df; transition: opacity .35s ease; }
+  .ui-hidden #ui { opacity: 0; }
+  .brand { position: absolute; top: 30px; left: 34px; text-shadow: 0 2px 18px rgba(0,0,0,.35); }
+  .eyebrow { color: #8ed9bd; font-size: 10px; font-weight: 700; letter-spacing: .24em; text-transform: uppercase; margin-bottom: 9px; }
+  h1 { margin: 0; font-size: clamp(25px, 3.4vw, 46px); line-height: .95; letter-spacing: -.055em; font-weight: 800; }
+  h1 span { color: #a8e6bd; font-weight: 300; }
+  .subtitle { margin-top: 11px; color: #a5c5b5; font-size: 10px; letter-spacing: .19em; text-transform: uppercase; }
+  .rule { width: 42px; height: 2px; margin-top: 17px; background: linear-gradient(90deg,#f2c56b,#55d7bc); }
+  .stats { display: flex; align-items: center; gap: 9px; margin-top: 13px; color: #b6d4c2; font-size: 9px; letter-spacing: .13em; text-transform: uppercase; }
+  .stats b { color: #f2d58b; font-weight: 700; }
+  .dot { width: 5px; height: 5px; border-radius: 50%; background: #62e5c5; box-shadow: 0 0 10px #62e5c5; }
+  .chapter { position: absolute; top: 32px; right: 34px; text-align: right; color: #8fb3a5; font-size: 9px; line-height: 1.8; letter-spacing: .18em; text-transform: uppercase; }
+  .chapter strong { display: block; color: #d8e9ce; font-size: 12px; font-weight: 600; letter-spacing: .12em; }
+  .legend { position: absolute; left: 34px; bottom: 31px; display: flex; gap: 19px; color: #9db9aa; font-size: 9px; letter-spacing: .12em; text-transform: uppercase; }
+  .legend span { display: flex; align-items: center; gap: 7px; }
+  .legend i { display: block; width: 7px; height: 7px; border-radius: 1px; }
+  .legend .water { background: #42e6d0; box-shadow: 0 0 9px rgba(66,230,208,.65); }
+  .legend .fire { background: #ffb84e; box-shadow: 0 0 9px rgba(255,184,78,.65); }
+  .legend .leaf { background: #8fcf68; }
+  #hint { position: absolute; right: 34px; bottom: 31px; color: #8da99d; font-size: 9px; letter-spacing: .13em; text-transform: uppercase; text-align: right; line-height: 1.8; }
+  #hide { pointer-events: auto; position: absolute; right: 34px; top: 105px; border: 1px solid rgba(170,220,190,.25); border-radius: 3px; padding: 7px 9px; color: #a9c9b6; background: rgba(5,25,29,.35); font: inherit; font-size: 9px; letter-spacing: .12em; cursor: pointer; }
+  #hide:hover { color: #f1e2a7; border-color: rgba(242,197,107,.6); }
+  @media (max-width: 600px) {
+    .brand { top: 20px; left: 20px; }
+    .chapter { top: 22px; right: 20px; }
+    .legend { left: 20px; bottom: 20px; gap: 10px; font-size: 8px; }
+    #hint { right: 20px; bottom: 20px; font-size: 8px; }
+    #hide { right: 20px; top: 88px; }
+    .legend span:nth-child(3) { display: none; }
+  }
+</style>
+</head>
+<body>
+<canvas id="world" aria-label="Interactive voxel jungle temple"></canvas>
+<div id="vignette"></div>
+<div id="ui">
+  <div class="brand">
+    <div class="eyebrow">Voxel Atlas · World 05</div>
+    <h1>JUNGLE <span>TEMPLE</span></h1>
+    <div class="subtitle">The sunken sanctuary</div>
+    <div class="rule"></div>
+    <div class="stats"><span class="dot"></span><b id="voxel-count">—</b><span>voxels</span><span>·</span><span>living diorama</span></div>
+  </div>
+  <div class="chapter"><strong>Ancient / 05</strong>Emerald age<br>After the rain</div>
+  <button id="hide" type="button" title="Hide interface (H)">H · HIDE UI</button>
+  <div class="legend"><span><i class="water"></i>Cenote</span><span><i class="fire"></i>Torchlight</span><span><i class="leaf"></i>Overgrowth</span></div>
+  <div id="hint">Drag to orbit · Scroll to zoom<br>Space pause · H hide interface</div>
+</div>
+<script>
+(() => {
+  'use strict';
+
+  const canvas = document.getElementById('world');
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const countLabel = document.getElementById('voxel-count');
+  const meshes = [];
+  const glows = [];
+  const ripples = [];
+  const colorCache = new Map();
+  let voxelCount = 0;
+  let W = 1, H = 1, DPR = 1;
+
+  const camera = { yaw: -0.72, pitch: 0.58, zoom: 1, panX: 0, panY: 0 };
+  const target = { yaw: -0.72, pitch: 0.58, zoom: 1 };
+  let autoOrbit = true;
+  let dragging = false;
+  let lastPointerX = 0, lastPointerY = 0;
+  let lastFrame = -1;
+
+  const C = {
+    grass: ['#397b46','#468c4c','#559b50','#2f6d42','#6aa652','#3f8548'],
+    grassLight: ['#78b85c','#8bc66a','#62a958'],
+    moss: ['#4b914e','#63a952','#3c7948','#78b95c'],
+    stone: ['#85897a','#969585','#777f74','#a09b83','#707c73','#8e927e'],
+    stoneDark: ['#56675f','#65736a','#4c615c','#738074'],
+    stoneLight: ['#b0aa8e','#c0b797','#9eaa91'],
+    earth: ['#735c42','#826548','#66553f','#927052'],
+    rock: ['#405c58','#4d6760','#59716a','#354f50','#657a6d'],
+    trunk: ['#6c4c35','#80603e','#59432f','#936b42'],
+    leaf: ['#1e6845','#2d8250','#3c9855','#55aa5c','#76bd63','#2b7450'],
+    leafLight: ['#8bc95e','#a3d66b','#6ebd5c','#b4dc76'],
+    water: ['#087f91','#0b9da7','#16b9b5','#28d6c5','#5cf0d5'],
+    gold: ['#d5a94f','#f0c56b','#b88b42','#ffe08a'],
+    turquoise: ['#35c9b4','#68e5c9','#1b9f9b','#a0f4d5']
+  };
+
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  function hash(x, y, z = 0) {
+    const n = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453;
+    return n - Math.floor(n);
+  }
+  function pick(list, x, y, z = 0) { return list[Math.floor(hash(x, y, z) * list.length) % list.length]; }
+  function color(c) {
+    if (Array.isArray(c)) return c;
+    if (colorCache.has(c)) return colorCache.get(c);
+    let s = String(c).replace('#', '');
+    if (s.length === 3) s = s.split('').map(v => v + v).join('');
+    const n = parseInt(s, 16);
+    const result = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    colorCache.set(c, result);
+    return result;
+  }
+  function mix(a, b, t) {
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  }
+  function shade(c, amount) {
+    return `rgb(${clamp(Math.round(c[0] * amount),0,255)},${clamp(Math.round(c[1] * amount),0,255)},${clamp(Math.round(c[2] * amount),0,255)})`;
+  }
+  function rgba(c, a) { return `rgba(${Math.round(c[0])},${Math.round(c[1])},${Math.round(c[2])},${a})`; }
+
+  function box(x, y, z, w, d, h, c, options = {}) {
+    const m = {
+      x, y, z, w, d, h,
+      rgb: color(c),
+      rgb2: options.rgb2 ? color(options.rgb2) : null,
+      kind: options.kind || 'solid',
+      phase: options.phase === undefined ? hash(x, y, z) : options.phase,
+      fallHeight: options.fallHeight || 0
+    };
+    meshes.push(m);
+    voxelCount++;
+    return m;
+  }
+  function cube(x, y, z, c, options) { return box(x, y, z, 1, 1, 1, c, options); }
+
+  function isCenote(x, y) {
+    const dx = (x - 7) / 5.3, dy = (y - 6) / 4.25;
+    return dx * dx + dy * dy < 1;
+  }
+  function isStair(x, y) { return x >= -5 && x <= -3 && y >= -2 && y <= 3; }
+
+  // A hand-built, irregular floating island: grass, exposed earth, and a jagged rock underside.
+  for (let y = -14; y <= 14; y++) {
+    for (let x = -17; x <= 17; x++) {
+      const px = x + .5, py = y + .5;
+      const e = (px / 16.8) ** 2 + (py / 13.8) ** 2;
+      if (e > 1 + (hash(x, y) - .5) * .09) continue;
+      const cenote = isCenote(px, py);
+      const edge = e > .76;
+      if (cenote) {
+        cube(x, y, -1, pick(C.stoneDark, x, y), { kind: 'cenoteFloor' });
+        box(x, y, -.23, 1, 1, .19, pick(C.water, x, y), {
+          kind: 'water', rgb2: '#8ffff0', phase: hash(x, y) * 6.28
+        });
+      } else {
+        cube(x, y, -1, pick(C.grass, x, y), { kind: 'ground' });
+        if (hash(x, y, 4) > .72) box(x + .1, y + .1, .01, .8, .8, .12, pick(C.grassLight, x, y), { kind: 'ground' });
+      }
+      if (e < .94 || hash(x, y, 1) > .35) cube(x, y, -2, pick(C.earth, x, y), { kind: 'earth' });
+      if (e < .83 || hash(x, y, 2) > .58) cube(x, y, -3, pick(C.rock, x, y), { kind: 'rock' });
+      if (edge || hash(x, y, 3) > .72) cube(x, y, -4, pick(C.rock, x, y, 3), { kind: 'rock' });
+      if (e < .57 && hash(x, y, 5) > .62) cube(x, y, -5, pick(C.rock, x, y, 5), { kind: 'rock' });
+      if (edge && hash(x, y, 7) > .63) box(x + .18, y + .18, .02, .64, .64, .2, pick(C.moss, x, y), { kind: 'ground' });
+    }
+  }
+
+  // A pale processional path leads the eye from the foreground to the stairway.
+  for (let y = 4; y <= 13; y++) {
+    for (let x = -6; x <= -2; x++) {
+      if (hash(x, y, 8) > .18) box(x + .04, y + .04, .035, .92, .92, .13, pick(C.stoneLight, x, y), { kind: 'path' });
+      if (hash(x, y, 9) > .86) box(x + .18, y + .18, .17, .55, .55, .08, pick(C.moss, x, y), { kind: 'path' });
+    }
+  }
+  for (let y = 10; y <= 13; y++) {
+    for (let x = 7; x <= 10; x++) {
+      if (hash(x, y, 10) > .25) box(x + .05, y + .05, .04, .9, .9, .12, pick(C.stone, x, y), { kind: 'path' });
+    }
+  }
+
+  // The stepped pyramid, with a recessed central stair and weathered carved tiers.
+  const pyramid = { cx: -4, cy: -4 };
+  for (let tier = 0; tier < 6; tier++) {
+    const half = 7 - tier;
+    for (let ix = -half; ix <= half; ix++) {
+      for (let iy = -half; iy <= half; iy++) {
+        const x = pyramid.cx + ix, y = pyramid.cy + iy;
+        if (isStair(x, y)) continue;
+        const border = Math.abs(ix) === half || Math.abs(iy) === half;
+        let c = pick(C.stone, x, y, tier);
+        if (border && hash(x, y, tier + 20) > .42) c = pick(C.stoneLight, x, y, tier);
+        if (hash(x, y, tier + 30) > .9) c = pick(C.moss, x, y, tier);
+        cube(x, y, tier, c, { kind: 'pyramid' });
+        if (border && hash(x, y, tier + 40) > .78) {
+          box(x + .12, y + .12, tier + 1, .76, .76, .13, pick(C.moss, x, y, tier), { kind: 'moss' });
+        }
+      }
+    }
+    // Dark carved panels and small turquoise glyphs on the two visible faces.
+    const front = pyramid.cy + half + .035;
+    const left = pyramid.cx - half - .035;
+    for (let j = -half + 2; j <= half - 2; j += 3) {
+      const gx = pyramid.cx + j;
+      box(gx, front, tier + .32, .72, .1, .58, '#46655e', { kind: 'carving' });
+      box(gx + .13, front + .055, tier + .45, .15, .08, .3, pick(C.turquoise, j, tier), { kind: 'glyph' });
+      box(gx + .36, front + .06, tier + .55, .25, .07, .1, pick(C.gold, j, tier), { kind: 'glyph' });
+      const gy = pyramid.cy + j;
+      box(left, gy, tier + .32, .1, .72, .58, '#46655e', { kind: 'carving' });
+      box(left - .055, gy + .13, tier + .45, .08, .15, .3, pick(C.turquoise, tier, j), { kind: 'glyph' });
+    }
+  }
+
+  // Solid steps rise through the notch; side rails and torches make the ascent readable.
+  for (let s = 0; s <= 12; s++) {
+    const y = 10 - s;
+    const top = Math.min(7, Math.floor(s / 2) + 1);
+    for (let x = -5; x <= -3; x++) {
+      box(x, y, 0, 1, 1, top, pick(C.stoneLight, x, y, s), { kind: 'stairs' });
+      if (hash(x, y, s + 50) > .84) box(x + .12, y + .12, top - .1, .76, .76, .1, pick(C.moss, x, y, s), { kind: 'moss' });
+    }
+    if (s % 2 === 0) {
+      box(-6.15, y + .08, top, .35, .84, .48, pick(C.stoneDark, s), { kind: 'rail' });
+      box(-1.8, y + .08, top, .35, .84, .48, pick(C.stoneDark, s + 2), { kind: 'rail' });
+      box(-6.12, y + .08, top + .48, .41, .84, .1, pick(C.gold, s), { kind: 'rail' });
+      box(-1.77, y + .08, top + .48, .41, .84, .1, pick(C.gold, s + 2), { kind: 'rail' });
+    }
+    if (s % 3 === 0) {
+      box(-6.15, y + .08, 0, .35, .84, top + .48, pick(C.stone, s), { kind: 'rail' });
+      box(-1.8, y + .08, 0, .35, .84, top + .48, pick(C.stone, s + 2), { kind: 'rail' });
+    }
+  }
+
+  // The summit temple: a small, mossy shrine with a glowing doorway and stepped roof.
+  for (let x = -7; x <= -1; x++) {
+    for (let y = -7; y <= -1; y++) cube(x, y, 6, pick(C.stoneLight, x, y), { kind: 'temple' });
+  }
+  function templeBlock(x, y, z, c) {
+    cube(x, y, z, c || pick(C.stone, x, y, z), { kind: 'temple' });
+    if (hash(x, y, z + 60) > .88) box(x + .1, y + .1, z + 1, .8, .8, .12, pick(C.moss, x, y, z), { kind: 'moss' });
+  }
+  for (let z = 7; z <= 9; z++) {
+    for (let x = -7; x <= -1; x++) templeBlock(x, -7, z);
+    for (let y = -7; y <= -1; y++) {
+      templeBlock(-7, y, z);
+      templeBlock(-1, y, z);
+    }
+    for (let x = -7; x <= -1; x++) {
+      if (x !== -5 && x !== -4) templeBlock(x, -1, z);
+    }
+  }
+  // Recessed entrance and its luminous inner door.
+  box(-5, .02, 7, 2, .14, 3, '#153f43', { kind: 'door' });
+  box(-4.78, .17, 7.35, .28, .1, 2.25, '#49d9bd', { kind: 'glyph' });
+  box(-4.28, .18, 8.55, .18, .1, .18, '#f5d47c', { kind: 'glyph' });
+  // Front columns, capitals, and gold bands.
+  for (const x of [-7.15, -1.15]) {
+    box(x, -.25, 7, .5, .5, 3, pick(C.stoneLight, x), { kind: 'column' });
+    box(x - .08, -.33, 9.85, .66, .66, .25, pick(C.gold, x), { kind: 'column' });
+    box(x - .08, -.33, 7.05, .66, .66, .18, pick(C.turquoise, x), { kind: 'column' });
+  }
+  // Carved front glyphs.
+  for (const x of [-6.7, -3.65, -2.35]) {
+    box(x, .04, 8.05, .48, .1, .65, '#42675e', { kind: 'carving' });
+    box(x + .12, .15, 8.25, .12, .08, .28, '#f0c56b', { kind: 'glyph' });
+    box(x + .28, .15, 8.45, .1, .08, .1, '#6ce6c7', { kind: 'glyph' });
+  }
+  for (let x = -7; x <= -1; x++) {
+    for (let y = -7; y <= -1; y++) cube(x, y, 10, pick(C.stone, x, y, 10), { kind: 'roof' });
+  }
+  for (let x = -6; x <= -2; x++) {
+    for (let y = -6; y <= -2; y++) cube(x, y, 11, pick(C.stoneLight, x, y, 11), { kind: 'roof' });
+  }
+  for (let x = -5; x <= -3; x++) {
+    for (let y = -5; y <= -3; y++) cube(x, y, 12, pick(C.stone, x, y, 12), { kind: 'roof' });
+  }
+  for (let x = -7; x <= -1; x++) {
+    if (hash(x, 1, 70) > .35) box(x + .1, -.9, 10, .8, .18, .18, pick(C.gold, x), { kind: 'trim' });
+  }
+  box(-4.45, -4.45, 13, .9, .9, 1.15, '#57e5c7', { kind: 'crystal', phase: 1.2 });
+  box(-4.22, -4.22, 14.15, .44, .44, .55, '#ffe18a', { kind: 'crystal', phase: 2.4 });
+  glows.push({ x: -4, y: -4, z: 14, radius: 2.5, rgb: color('#70f5d1'), alpha: .22 });
+
+  // A mossy cliff and two cascades feed the cenote.
+  for (let x = 2; x <= 7; x++) {
+    for (let y = -7; y <= 0; y++) {
+      let h = 5 + Math.floor(hash(x, y, 80) * 3);
+      if (x >= 3 && x <= 6 && y <= -2) h = 7;
+      if (y === 0) h = 6;
+      for (let z = 0; z < h; z++) {
+        if (z > 0 && hash(x, y, z + 81) < .12) continue;
+        cube(x, y, z, pick(C.rock, x, y, z), { kind: 'cliff' });
+      }
+      if (hash(x, y, 82) > .3) box(x + .1, y + .1, h, .8, .8, .18, pick(C.moss, x, y), { kind: 'moss' });
+    }
+  }
+  box(3, -2, 6.12, 3, 2, .18, '#39c9c0', { kind: 'water', rgb2: '#a1fff0', phase: 2 });
+  box(3, -.15, 6.12, 3, .18, .18, '#7df4df', { kind: 'water', rgb2: '#d2fff4', phase: 4 });
+
+  function waterfall(x, y, top, bottom, width) {
+    const height = top - bottom;
+    box(x, y, bottom, width, .16, height, '#168da5', { kind: 'fallSheet' });
+    const streaks = Math.max(8, Math.floor(height * 3));
+    for (let i = 0; i < streaks; i++) {
+      const px = x + .12 + hash(i, x, y) * Math.max(.1, width - .3);
+      box(px, y + .18, bottom, .16 + hash(i, 2) * .13, .12, .42,
+        i % 3 === 0 ? '#e1fff4' : '#77f1df', {
+          kind: 'fallStreak', phase: hash(i, y, x), fallHeight: height
+        });
+    }
+    for (let i = 0; i < 7; i++) {
+      box(x - .15 + hash(i, x) * (width + .3), y + .15 + hash(i, y) * .65,
+        bottom + .02, .25 + hash(i, 3) * .35, .25, .18,
+        i % 2 ? '#b8fff0' : '#5ce8db', { kind: 'foam', phase: hash(i, 4) * 6.28 });
+    }
+  }
+  waterfall(3.35, .12, 6.25, .25, 2.25);
+  waterfall(6.35, .12, 5.25, .25, .75);
+  // The bright stream connects the falls to the glowing pool.
+  for (let y = 0; y <= 3; y++) {
+    for (let x = 3; x <= 6; x++) {
+      if (hash(x, y, 90) > .12) box(x + .03, y + .03, -.015, .94, .94, .16, pick(C.water, x, y), {
+        kind: 'water', rgb2: '#b0fff0', phase: hash(x, y) * 6.28
+      });
+    }
+  }
+
+  // Rocky cenote rim, stepping stones, lotus pads, and a few tiny shrines.
+  for (let i = 0; i < 30; i++) {
+    const a = i / 30 * Math.PI * 2;
+    const x = Math.round(7 + Math.cos(a) * 5.25);
+    const y = Math.round(6 + Math.sin(a) * 4.15);
+    if (!isCenote(x + .5, y + .5) || hash(i, 9) > .72) {
+      const h = .35 + hash(i, 10) * .65;
+      box(x + .1, y + .1, -.02, .8, .8, h, pick(C.stoneDark, i), { kind: 'rim' });
+      if (hash(i, 11) > .45) box(x + .2, y + .2, h, .6, .6, .12, pick(C.moss, i), { kind: 'moss' });
+    }
+  }
+  const stones = [[3,5],[5,5],[7,6],[9,7],[10,9],[5,9]];
+  stones.forEach(([x,y], i) => {
+    box(x, y, .02, .85, .85, .35 + (i % 2) * .15, pick(C.stoneLight, i), { kind: 'steppingStone' });
+    if (i % 2 === 0) box(x + .28, y + .28, .38 + (i % 2) * .15, .22, .22, .08, '#e6c875', { kind: 'glyph' });
+  });
+  for (let i = 0; i < 12; i++) {
+    const x = 3 + Math.floor(hash(i, 12) * 8), y = 3 + Math.floor(hash(i, 13) * 6);
+    if (!isCenote(x + .5, y + .5)) continue;
+    box(x + .12, y + .12, -.01, .72, .72, .08, pick(C.leaf, i), { kind: 'lily' });
+    if (i % 3 === 0) {
+      box(x + .35, y + .35, .08, .18, .18, .18, '#f39ab5', { kind: 'flower' });
+      box(x + .2, y + .35, .12, .18, .18, .12, '#ffd083', { kind: 'flower' });
+    }
+  }
+
+  function foliageCluster(cx, cy, cz, rx, ry, rz, palette) {
+    const nx = Math.ceil(rx), ny = Math.ceil(ry), nz = Math.ceil(rz);
+    for (let ix = -nx; ix <= nx; ix++) {
+      for (let iy = -ny; iy <= ny; iy++) {
+        for (let iz = -nz; iz <= nz; iz++) {
+          const d = (ix / rx) ** 2 + (iy / ry) ** 2 + (iz / rz) ** 2;
+          if (d > 1 || hash(cx + ix, cy + iy, cz + iz) < .2) continue;
+          const c = iz > 0 && hash(ix, iy, iz) > .55 ? pick(C.leafLight, cx + ix, cy + iy) : pick(palette, cx + ix, cy + iy, cz + iz);
+          box(cx + ix, cy + iy, cz + iz, 1.08, 1.08, 1.08, c, { kind: 'leaf' });
+        }
+      }
+    }
+  }
+  function tree(x, y, h, size = 1) {
+    for (let z = 0; z < h; z++) {
+      box(x + .32, y + .32, z, .72, .72, 1, pick(C.trunk, x, y, z), { kind: 'trunk' });
+    }
+    box(x - .35, y + .35, h - 2, 1.4, .45, .45, pick(C.trunk, x, h), { kind: 'branch' });
+    box(x + .55, y - .55, h - 3, .45, 1.5, .45, pick(C.trunk, y, h), { kind: 'branch' });
+    foliageCluster(x + .5, y + .5, h + 1, 2.45 * size, 2.15 * size, 1.65 * size, C.leaf);
+    foliageCluster(x - 1.25, y + .7, h + .25, 1.55 * size, 1.5 * size, 1.2 * size, C.leaf);
+    foliageCluster(x + 1.7, y - .65, h + .4, 1.45 * size, 1.55 * size, 1.25 * size, C.leaf);
+    // Bright new growth at the crown.
+    for (let i = 0; i < 6; i++) {
+      box(x - 1 + hash(i, x) * 3, y - 1 + hash(i, y) * 3, h + 2.1 + hash(i, h) * .7,
+        .45, .45, .45, pick(C.leafLight, i, x), { kind: 'leaf' });
+    }
+  }
+  tree(-13, -7, 7, 1.05);
+  tree(-11, -11, 8, .92);
+  tree(-1, -12, 7, .95);
+  tree(10, -10, 8, 1.0);
+  tree(14, -3, 7, 1.05);
+  tree(13, 9, 6, .9);
+  tree(-13, 8, 7, .95);
+  tree(-14, 0, 8, .9);
+
+  function plant(x, y, scale = 1) {
+    for (let z = 0; z < 3; z++) box(x + .42, y + .42, z * scale, .18, .18, scale, pick(C.trunk, z), { kind: 'plant' });
+    foliageCluster(x + .5, y + .5, 2.6 * scale, 1.25 * scale, 1.1 * scale, .75 * scale, C.leafLight);
+    box(x + .35, y + .35, 3.25 * scale, .3, .3, .3, '#f2b45f', { kind: 'flower' });
+  }
+  plant(-10, 11, .85); plant(-1, 12, .8); plant(11, 11, .9); plant(14, 2, .75);
+  plant(-11, 4, .7); plant(1, 10, .65); plant(12, -6, .8);
+
+  function flower(x, y, z, petal) {
+    box(x + .42, y + .42, z, .16, .16, .75, '#4c9450', { kind: 'plant' });
+    box(x + .18, y + .35, z + .72, .35, .35, .22, petal, { kind: 'flower' });
+    box(x + .48, y + .18, z + .72, .35, .35, .22, petal, { kind: 'flower' });
+    box(x + .35, y + .48, z + .82, .22, .22, .22, '#ffe08a', { kind: 'flower' });
+  }
+  flower(-8, 11, 0, '#ef8da9'); flower(-1, 10, 0, '#f4b25f'); flower(11, 11, 0, '#dc8ac5');
+  flower(-11, 3, 0, '#f2d17b'); flower(12, 1, 0, '#ee8b9e'); flower(1, -10, 0, '#a6d76b');
+
+  function ruinedColumn(x, y, h) {
+    for (let z = 0; z < h; z++) cube(x, y, z, pick(C.stone, x, y, z), { kind: 'ruin' });
+    box(x - .15, y - .15, h, 1.3, 1.3, .25, pick(C.stoneLight, x), { kind: 'ruin' });
+    box(x + .15, y + .15, h + .25, .7, .7, .18, pick(C.moss, y), { kind: 'moss' });
+    box(x + .2, y + .91, h - .8, .55, .08, .5, '#4b7167', { kind: 'carving' });
+    box(x + .37, y + .99, h - .65, .12, .06, .25, '#e1bd68', { kind: 'glyph' });
+  }
+  ruinedColumn(-11, 4, 3); ruinedColumn(11, -6, 2); ruinedColumn(-11, -4, 2);
+
+  // Hanging vines are separate animated voxels, so they sway in the jungle breeze.
+  function vine(x, y, z, length, phase = 0) {
+    for (let i = 0; i < length; i++) {
+      box(x + Math.sin(i * .8 + phase) * .1, y, z - i * .55, .2, .2, .42,
+        pick(C.leafLight, i, phase), { kind: 'vine', phase: phase + i * .35 });
+      if (i % 2 === 0) box(x + .12, y - .08, z - i * .55, .48, .18, .22, pick(C.leaf, i, phase), { kind: 'vine', phase: phase + i * .35 });
+    }
+  }
+  vine(-6.5, -.2, 10, 7, 1); vine(-3.8, -.15, 10, 5, 2); vine(-1.4, -.2, 10, 6, 3);
+  vine(2.2, .18, 6, 5, 1); vine(7.15, .18, 5, 4, 2); vine(5.8, -.1, 7, 3, 4);
+  vine(-13.2, -5.8, 8, 5, 2); vine(10.2, -9, 9, 6, 1); vine(13.2, 8.5, 7, 4, 3);
+  vine(-12.8, 7.5, 8, 5, 4); vine(-.5, -11.5, 8, 4, 2);
+  // Vines spilling over the island edge.
+  for (let i = 0; i < 18; i++) {
+    const a = i / 18 * Math.PI * 2;
+    const x = Math.round(Math.cos(a) * 15.5), y = Math.round(Math.sin(a) * 12.5);
+    if (hash(i, 100) > .45) vine(x + .4, y + .4, .1, 2 + Math.floor(hash(i, 101) * 4), i);
+  }
+
+  function torch(x, y, z) {
+    box(x - .35, y - .35, z, .7, .7, .35, '#596b61', { kind: 'torch' });
+    box(x - .12, y - .12, z + .35, .24, .24, 1.1, '#765036', { kind: 'torch' });
+    box(x - .2, y - .2, z + 1.35, .4, .4, .18, '#d7a74e', { kind: 'torch' });
+    for (let i = 0; i < 3; i++) {
+      box(x - .16 + i * .12, y - .12, z + 1.55 + i * .16, .25, .25, .34,
+        i === 2 ? '#fff0a0' : '#ff9b3e', { kind: 'flame', phase: i * 1.7 + x });
+    }
+    glows.push({ x, y, z: z + 1.8, radius: 1.8, rgb: color('#ffb34f'), alpha: .34 });
+  }
+  torch(-6.5, 8, 1.5); torch(-1.5, 8, 1.5);
+  torch(-6.5, 2, 4.5); torch(-1.5, 2, 4.5);
+  torch(-7.3, -.4, 7.4); torch(-.8, -.4, 7.4);
+  torch(2.2, 1.2, .2); torch(11.2, 9.5, .2);
+
+  // Floating fireflies and pool motes add life without external assets.
+  for (let i = 0; i < 30; i++) {
+    const x = -14 + hash(i, 110) * 29, y = -11 + hash(i, 111) * 24;
+    const z = 1.5 + hash(i, 112) * 7;
+    box(x, y, z, .13, .13, .13, i % 3 ? '#d9ff8a' : '#83ffe0', { kind: 'firefly', phase: hash(i, 113) * 6.28 });
+  }
+  for (let i = 0; i < 9; i++) {
+    const a = i * 2.4;
+    ripples.push({ x: 4 + hash(i, 120) * 6, y: 3 + hash(i, 121) * 5, phase: hash(i, 122) });
+  }
+
+  countLabel.textContent = voxelCount.toLocaleString();
+
+  function resize() {
+    W = Math.max(1, window.innerWidth);
+    H = Math.max(1, window.innerHeight);
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(W * DPR);
+    canvas.height = Math.round(H * DPR);
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  function drawBackground(t) {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#071b27');
+    g.addColorStop(.48, '#10383b');
+    g.addColorStop(1, '#1b4a43');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    const halo = ctx.createRadialGradient(W * .43, H * .34, 0, W * .43, H * .34, Math.max(W, H) * .65);
+    halo.addColorStop(0, 'rgba(60,120,91,.16)');
+    halo.addColorStop(.45, 'rgba(22,83,70,.09)');
+    halo.addColorStop(1, 'rgba(4,20,28,0)');
+    ctx.fillStyle = halo;
+    ctx.fillRect(0, 0, W, H);
+    // Faint blocky canopy silhouettes behind the diorama.
+    ctx.fillStyle = 'rgba(7,40,38,.22)';
+    for (let i = 0; i < 34; i++) {
+      const x = (i * 97 + 31) % Math.max(1, W + 100) - 50;
+      const h = 18 + hash(i, 130) * 65;
+      const y = H * .29 + hash(i, 131) * H * .16;
+      ctx.fillRect(x, y - h, 18 + hash(i, 132) * 32, h);
+    }
+    // Tiny distant fireflies in the mist.
+    for (let i = 0; i < 28; i++) {
+      const x = hash(i, 140) * W, y = hash(i, 141) * H * .7;
+      const a = .12 + .12 * Math.sin(t * .7 + i);
+      ctx.fillStyle = `rgba(168,236,174,${a})`;
+      ctx.fillRect(x, y, 2, 2);
+    }
+  }
+
+  function basis() {
+    const cy = Math.cos(camera.yaw), sy = Math.sin(camera.yaw);
+    const cp = Math.cos(camera.pitch), sp = Math.sin(camera.pitch);
+    const scale = Math.min(W, H) * .034 * camera.zoom;
+    return { cy, sy, cp, sp, scale, ox: W * .5 + camera.panX, oy: H * .515 + camera.panY };
+  }
+  function project(x, y, z, b) {
+    const rx = x * b.cy - y * b.sy;
+    const ry = x * b.sy + y * b.cy;
+    return [b.ox + rx * b.scale, b.oy + (ry * b.sp - (z - 2) * b.cp) * b.scale, ry * b.cp + z * b.sp];
+  }
+
+  const faceDefs = [
+    { n: [0,0,1], ids: [4,5,6,7], light: 1.13 },
+    { n: [1,0,0], ids: [1,2,6,5], light: .76 },
+    { n: [-1,0,0], ids: [0,4,7,3], light: .91 },
+    { n: [0,1,0], ids: [3,7,6,2], light: .82 },
+    { n: [0,-1,0], ids: [0,1,5,4], light: .69 }
+  ];
+
+  function meshState(m, t) {
+    let x = m.x, y = m.y, z = m.z, w = m.w, d = m.d, h = m.h;
+    let c = m.rgb;
+    if (m.kind === 'water') {
+      const wave = .5 + .5 * Math.sin(t * 2.1 + m.phase + m.x * .55 + m.y * .7);
+      c = mix(m.rgb, m.rgb2 || color('#8ffff0'), .18 + wave * .42);
+    } else if (m.kind === 'flame') {
+      const flicker = Math.sin(t * 9 + m.phase) * .5 + Math.sin(t * 15 + m.phase) * .25;
+      z += flicker * .08;
+      h *= 1 + flicker * .15;
+      c = flicker > .25 ? color('#fff0a0') : m.rgb;
+    } else if (m.kind === 'fallStreak') {
+      const span = m.fallHeight || 6;
+      const travel = ((m.phase * span - t * 1.85) % span + span) % span;
+      z = .25 + travel;
+      h = .34 + .16 * (0.5 + 0.5 * Math.sin(t * 5 + m.phase));
+      c = Math.sin(t * 4 + m.phase * 9) > .45 ? color('#e8fff7') : m.rgb;
+    } else if (m.kind === 'foam') {
+      const pulse = .5 + .5 * Math.sin(t * 4 + m.phase);
+      w *= .8 + pulse * .35; d *= .8 + pulse * .35; h *= .75 + pulse * .5;
+    } else if (m.kind === 'vine') {
+      x += Math.sin(t * 1.15 + m.phase) * .09;
+    } else if (m.kind === 'firefly') {
+      x += Math.sin(t * .8 + m.phase) * 1.15;
+      y += Math.cos(t * .7 + m.phase) * 1.15;
+      z += Math.sin(t * 1.3 + m.phase) * .45;
+      c = Math.sin(t * 3 + m.phase) > 0 ? color('#e6ff9b') : m.rgb;
+    } else if (m.kind === 'crystal') {
+      const pulse = .5 + .5 * Math.sin(t * 2.4 + m.phase);
+      w *= .92 + pulse * .12; d *= .92 + pulse * .12; h *= .95 + pulse * .1;
+      c = mix(m.rgb, color('#fff0a0'), pulse * .25);
+    }
+    return { x, y, z, w, d, h, rgb: c };
+  }
+
+  function drawGlow(p, radius, c, alpha) {
+    if (radius < 1 || p[2] < -100) return;
+    const g = ctx.createRadialGradient(p[0], p[1], 0, p[0], p[1], radius);
+    g.addColorStop(0, rgba(c, alpha));
+    g.addColorStop(.22, rgba(c, alpha * .55));
+    g.addColorStop(1, rgba(c, 0));
+    ctx.fillStyle = g;
+    ctx.fillRect(p[0] - radius, p[1] - radius, radius * 2, radius * 2);
+  }
+
+  function drawRipples(t, b) {
+    ctx.save();
+    ctx.lineWidth = Math.max(.7, b.scale * .045);
+    for (let i = 0; i < ripples.length; i++) {
+      const r = ripples[i];
+      const progress = (t * .22 + r.phase) % 1;
+      const radius = .35 + progress * 1.65;
+      const alpha = (1 - progress) * .28;
+      ctx.beginPath();
+      for (let j = 0; j <= 28; j++) {
+        const a = j / 28 * Math.PI * 2;
+        const p = project(r.x + Math.cos(a) * radius, r.y + Math.sin(a) * radius, .035, b);
+        if (j === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]);
+      }
+      ctx.strokeStyle = `rgba(157,255,231,${alpha})`;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawWorld(t) {
+    const b = basis();
+    const faces = [];
+    const camX = b.sy * b.cp, camY = b.cy * b.cp, camZ = b.sp;
+    for (let mi = 0; mi < meshes.length; mi++) {
+      const m = meshes[mi];
+      const s = meshState(m, t);
+      m.renderState = s;
+      const x = s.x, y = s.y, z = s.z, w = s.w, d = s.d, h = s.h;
+      const p = [
+        project(x, y, z, b), project(x + w, y, z, b), project(x + w, y + d, z, b), project(x, y + d, z, b),
+        project(x, y, z + h, b), project(x + w, y, z + h, b), project(x + w, y + d, z + h, b), project(x, y + d, z + h, b)
+      ];
+      for (let fi = 0; fi < faceDefs.length; fi++) {
+        const f = faceDefs[fi], n = f.n;
+        if (n[0] * camX + n[1] * camY + n[2] * camZ <= .001) continue;
+        const pts = f.ids.map(id => p[id]);
+        let depth = 0;
+        for (const pt of pts) depth += pt[2];
+        depth /= 4;
+        let amount = f.light;
+        if (m.kind === 'water' || m.kind === 'fallSheet' || m.kind === 'fallStreak' || m.kind === 'foam' || m.kind === 'glyph' || m.kind === 'crystal') amount = f.n[2] ? 1.18 : .98;
+        if (m.kind === 'flame' || m.kind === 'firefly') amount = 1.25;
+        faces.push({ pts, depth, fill: shade(s.rgb, amount), stroke: m.kind === 'leaf' ? 'rgba(5,30,25,.13)' : 'rgba(5,20,23,.18)' });
+      }
+    }
+    faces.sort((a, b) => a.depth - b.depth);
+    ctx.lineJoin = 'round';
+    for (let i = 0; i < faces.length; i++) {
+      const f = faces[i];
+      ctx.beginPath();
+      ctx.moveTo(f.pts[0][0], f.pts[0][1]);
+      for (let j = 1; j < f.pts.length; j++) ctx.lineTo(f.pts[j][0], f.pts[j][1]);
+      ctx.closePath();
+      ctx.fillStyle = f.fill;
+      ctx.fill();
+      ctx.strokeStyle = f.stroke;
+      ctx.lineWidth = .55;
+      ctx.stroke();
+    }
+
+    // Soft light is composited last so the cenote and torches feel luminous.
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const pool = project(7, 6, .1, b);
+    drawGlow(pool, b.scale * 5.2, color('#39e6cf'), .16);
+    for (const g of glows) drawGlow(project(g.x, g.y, g.z, b), b.scale * g.radius, g.rgb, g.alpha);
+    for (const m of meshes) {
+      if (m.kind !== 'firefly') continue;
+      const s = m.renderState;
+      drawGlow(project(s.x, s.y, s.z, b), b.scale * .48, s.rgb, .25);
+    }
+    ctx.restore();
+    drawRipples(t, b);
+  }
+
+  function draw(t) {
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    drawBackground(t);
+    // A soft shadow anchors the floating island in the mist.
+    const b = basis();
+    const shadow = project(0, 0, -5, b);
+    ctx.save();
+    ctx.translate(shadow[0], shadow[1] + b.scale * 1.5);
+    ctx.scale(1, .28);
+    const sg = ctx.createRadialGradient(0, 0, 0, 0, 0, b.scale * 15);
+    sg.addColorStop(0, 'rgba(0,8,14,.32)');
+    sg.addColorStop(1, 'rgba(0,8,14,0)');
+    ctx.fillStyle = sg;
+    ctx.fillRect(-b.scale * 15, -b.scale * 15, b.scale * 30, b.scale * 30);
+    ctx.restore();
+    drawWorld(t);
+  }
+
+  function updateCamera() {
+    if (autoOrbit && !dragging) target.yaw += .00075;
+    camera.yaw += (target.yaw - camera.yaw) * .075;
+    camera.pitch += (target.pitch - camera.pitch) * .075;
+    camera.zoom += (target.zoom - camera.zoom) * .075;
+  }
+  function frame(ms) {
+    const t = ms / 1000;
+    if (lastFrame < 0 || t - lastFrame >= 1 / 30) {
+      lastFrame = t;
+      updateCamera();
+      draw(t);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  canvas.addEventListener('pointerdown', e => {
+    dragging = true;
+    lastPointerX = e.clientX; lastPointerY = e.clientY;
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    const dx = e.clientX - lastPointerX, dy = e.clientY - lastPointerY;
+    lastPointerX = e.clientX; lastPointerY = e.clientY;
+    if (e.shiftKey || e.buttons === 2) {
+      camera.panX += dx; camera.panY += dy;
+    } else {
+      target.yaw -= dx * .006;
+      target.pitch = clamp(target.pitch + dy * .004, .25, 1.15);
+    }
+  });
+  function endDrag(e) {
+    dragging = false;
+    if (e.pointerId !== undefined && canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+  }
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  canvas.addEventListener('wheel', e => {
+    e.preventDefault();
+    target.zoom = clamp(target.zoom * (e.deltaY > 0 ? .92 : 1.08), .62, 1.85);
+  }, { passive: false });
+  window.addEventListener('keydown', e => {
+    if (e.code === 'Space') { e.preventDefault(); autoOrbit = !autoOrbit; }
+    if (e.code === 'KeyH') document.body.classList.toggle('ui-hidden');
+    if (e.code === 'KeyR') { target.yaw = -.72; target.pitch = .58; target.zoom = 1; camera.panX = 0; camera.panY = 0; }
+  });
+  document.getElementById('hide').addEventListener('click', () => document.body.classList.toggle('ui-hidden'));
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

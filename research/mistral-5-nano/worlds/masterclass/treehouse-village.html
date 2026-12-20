@@ -1,0 +1,711 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Elderwild — Giant Treehouse Village</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+  body {
+    background: #071d27;
+    color: #f4f0d7;
+    font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+  #world { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+  #world:active { cursor: grabbing; }
+  #ui {
+    position: fixed; inset: 0; pointer-events: none;
+    transition: opacity .35s ease;
+  }
+  .masthead {
+    position: absolute; top: 28px; left: 32px; max-width: 430px;
+    text-shadow: 0 2px 18px rgba(0, 12, 18, .7);
+  }
+  .eyebrow {
+    color: #b7d8b0; font-size: 10px; font-weight: 800; letter-spacing: .24em;
+    text-transform: uppercase; margin-bottom: 9px;
+  }
+  h1 { margin: 0; font-size: clamp(25px, 3.2vw, 46px); line-height: .98; letter-spacing: -.045em; font-weight: 850; }
+  h1 span { display: block; color: #e9bd78; font-size: .43em; letter-spacing: .08em; font-weight: 650; margin-top: 10px; text-transform: uppercase; }
+  .subtitle { margin: 14px 0 0; max-width: 330px; color: #c2d5c7; font-size: 12px; line-height: 1.55; }
+  .world-stamp {
+    position: absolute; top: 30px; right: 32px; text-align: right;
+    color: #b7d8b0; font-size: 10px; line-height: 1.7; letter-spacing: .14em; text-transform: uppercase;
+  }
+  .world-stamp strong { display: block; color: #f4f0d7; font-size: 12px; letter-spacing: .08em; }
+  .footer {
+    position: absolute; left: 32px; right: 32px; bottom: 25px;
+    display: flex; align-items: center; justify-content: space-between; gap: 18px;
+    color: #b7c9bd; font-size: 10px; letter-spacing: .12em; text-transform: uppercase;
+  }
+  .footer .hint { opacity: .8; }
+  .footer .stats { color: #e9bd78; white-space: nowrap; }
+  .buttons { display: flex; gap: 8px; pointer-events: auto; }
+  button {
+    appearance: none; border: 1px solid rgba(190, 220, 184, .28); border-radius: 999px;
+    background: rgba(7, 29, 39, .65); color: #dce9d5; padding: 8px 13px;
+    font: inherit; font-size: 9px; letter-spacing: .12em; text-transform: uppercase; cursor: pointer;
+    backdrop-filter: blur(8px); transition: background .2s, border-color .2s;
+  }
+  button:hover { background: rgba(62, 105, 82, .7); border-color: rgba(233, 189, 120, .7); }
+  #restore {
+    position: fixed; right: 25px; bottom: 23px; opacity: 0; pointer-events: none;
+    transition: opacity .3s;
+  }
+  body.clean #ui { opacity: 0; }
+  body.clean #restore { opacity: 1; pointer-events: auto; }
+  @media (max-width: 650px) {
+    .masthead { top: 20px; left: 20px; }
+    .world-stamp { top: 22px; right: 20px; }
+    .subtitle { display: none; }
+    .footer { left: 20px; right: 20px; bottom: 18px; }
+    .footer .hint { display: none; }
+  }
+</style>
+</head>
+<body>
+<canvas id="world" aria-label="Interactive voxel art scene of a giant treehouse village in an enchanted forest"></canvas>
+<div id="ui">
+  <div class="masthead">
+    <div class="eyebrow">Enchanted forest · world 06</div>
+    <h1>Elderwild<span>Giant Treehouse Village</span></h1>
+    <p class="subtitle">A living hamlet in the crown of ancient trees. Follow the lanterns, cross the swaying bridges, and wake the mushroom glow.</p>
+  </div>
+  <div class="world-stamp"><strong>Heartwood realm</strong>voxel diorama<br>late summer · dusk</div>
+  <div class="footer">
+    <span class="hint">Drag to orbit · scroll to zoom · H hide interface</span>
+    <span class="stats" id="voxel-count">growing voxels…</span>
+    <div class="buttons">
+      <button id="orbit" type="button">Pause orbit</button>
+      <button id="hide" type="button">Hide UI</button>
+    </div>
+  </div>
+</div>
+<button id="restore" type="button">Show UI</button>
+<script>
+(() => {
+  'use strict';
+
+  const canvas = document.getElementById('world');
+  const ctx = canvas.getContext('2d');
+  const ui = document.getElementById('ui');
+  const orbitButton = document.getElementById('orbit');
+  const hideButton = document.getElementById('hide');
+  const restoreButton = document.getElementById('restore');
+
+  let W = 0, H = 0, DPR = 1, baseScale = 10, scale = 10;
+  let yaw = 0.62, tilt = 0.52, zoom = 1;
+  let autoOrbit = true, dragging = false, lastPointerX = 0, lastPointerY = 0;
+  let time = 0, previousTime = 0;
+  const view = { co: 1, si: 0, sx: 1, sy: 1 };
+  const cubes = [], water = [], glows = [], bridgePlanks = [], bridges = [];
+  const smokeSources = [], fireflies = [], stars = [];
+  let randomState = 0x6d2b79f5;
+
+  function random() {
+    randomState |= 0;
+    randomState = randomState + 0x6D2B79F5 | 0;
+    let t = randomState;
+    t = Math.imul(t ^ t >>> 15, t | 1);
+    t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  }
+  const rand = (a, b) => a + (b - a) * random();
+  const pick = (a) => a[Math.floor(random() * a.length)];
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+
+  function colorParts(hex) {
+    let h = hex.replace('#', '');
+    if (h.length === 3) h = h.split('').map(c => c + c).join('');
+    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+  }
+  const shadeCache = new Map();
+  function shade(hex, amount) {
+    if (hex[0] !== '#') return hex;
+    const key = hex + ':' + amount.toFixed(2);
+    if (shadeCache.has(key)) return shadeCache.get(key);
+    const rgb = colorParts(hex);
+    const value = 'rgb(' + rgb.map(v => clamp(Math.round(v * amount), 0, 255)).join(',') + ')';
+    shadeCache.set(key, value);
+    return value;
+  }
+  function alpha(hex, a) {
+    if (hex[0] !== '#') return hex;
+    const rgb = colorParts(hex);
+    return 'rgba(' + rgb.join(',') + ',' + a + ')';
+  }
+
+  function cube(x, y, z, w = 1, d = 1, h = 1, color = '#668a52', options = {}) {
+    const c = { x, y, z, w, d, h, color, ...options };
+    cubes.push(c);
+    if (options.water) water.push(c);
+    return c;
+  }
+  function glow(x, y, z, r, color, phase = 0) {
+    glows.push({ x, y, z, r, color, phase });
+  }
+  function streamX(y) {
+    return 3.5 + 4.2 * Math.sin(y * 0.18) + 1.3 * Math.sin(y * 0.47);
+  }
+
+  function buildTerrain() {
+    const grass = ['#477a4c', '#588b50', '#689b56', '#72a45d', '#3f704b', '#80aa62'];
+    const soil = ['#59483b', '#655043', '#4b4038', '#705744'];
+    for (let x = -28; x <= 28; x += 2) {
+      for (let y = -26; y <= 26; y += 2) {
+        const irregular = 0.055 * Math.sin(x * 1.71 + y * 0.83) + 0.04 * Math.cos(y * 1.37 - x * 0.41);
+        const edge = (x / 30) ** 2 + (y / 28) ** 2 + irregular;
+        if (edge > 1.04) continue;
+        const inStream = Math.abs(x - streamX(y)) < 2.25;
+        const top = inStream ? -0.08 : 0.72 + 0.16 * Math.sin(x * 0.31 + y * 0.27);
+        const color = inStream ? pick(['#287f91', '#2c8e9b', '#347f91']) : pick(grass);
+        cube(x, y, top - 1.25, 2.08, 2.08, 1.25, color, inStream ? { water: true } : { terrain: true });
+        if (edge > 0.69) {
+          cube(x, y, top - 2.35, 2.08, 2.08, 1.15, pick(soil));
+          if (random() < 0.58) cube(x + rand(-0.35, 0.35), y + rand(-0.35, 0.35), top - 3.25, rand(1.1, 1.9), rand(1.1, 1.9), rand(0.65, 1.2), pick(['#3d4650', '#4b5154', '#554b43']));
+        }
+        if (!inStream && random() < 0.16) {
+          const gx = x + rand(-0.65, 0.65), gy = y + rand(-0.65, 0.65);
+          cube(gx, gy, top, 0.18, 0.18, rand(0.35, 0.8), pick(['#91bd68', '#b0ca70', '#5d9b5c']));
+          if (random() < 0.35) cube(gx + 0.25, gy, top + 0.15, 0.42, 0.42, 0.28, pick(['#f2c46d', '#e992a0', '#b7a2e8']));
+        }
+      }
+    }
+    for (let y = -24; y <= 24; y += 3) {
+      const x = streamX(y);
+      for (const side of [-1, 1]) {
+        if (random() < 0.72) {
+          const sx = x + side * rand(2.2, 2.8), sy = y + rand(-0.7, 0.7);
+          cube(sx, sy, 0.3, rand(0.65, 1.25), rand(0.65, 1.2), rand(0.45, 0.9), pick(['#71817a', '#87958a', '#5e726e']));
+          if (random() < 0.5) cube(sx, sy, 0.85, 0.7, 0.7, 0.18, '#6e9b5c');
+        }
+      }
+    }
+    // A small voxel waterfall spills from the near edge of the stream.
+    const wx = streamX(26);
+    for (let i = 0; i < 7; i++) {
+      cube(wx + Math.sin(i * 1.8) * 0.3, 26.2, -1.0 - i * 0.58, 2.0 - i * 0.08, 0.5, 0.62, i % 2 ? '#4ca8ae' : '#2d8fa4', { water: true });
+    }
+    glow(wx, 26.4, -2.8, 4.5, '#72d9d2', 1.2);
+  }
+
+  function branch(a, b, radius, color) {
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    const count = Math.max(1, Math.ceil(length / 1.05));
+    for (let i = 0; i <= count; i++) {
+      const t = i / count;
+      const r = radius * (1 - 0.48 * t);
+      cube(
+        lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t) - r,
+        r * 2, r * 2, r * 2, color
+      );
+    }
+  }
+
+  function leafCluster(cx, cy, cz, rx, ry, rz, palette) {
+    const step = 1.55;
+    const nx = Math.ceil(rx / step), ny = Math.ceil(ry / step), nz = Math.ceil(rz / step);
+    for (let ix = -nx; ix <= nx; ix++) {
+      for (let iy = -ny; iy <= ny; iy++) {
+        for (let iz = -nz; iz <= nz; iz++) {
+          const q = (ix * step / rx) ** 2 + (iy * step / ry) ** 2 + (iz * step / rz) ** 2;
+          if (q > 1.12 || random() < 0.16) continue;
+          const s = rand(1.65, 2.25);
+          cube(
+            cx + ix * step + rand(-0.28, 0.28),
+            cy + iy * step + rand(-0.28, 0.28),
+            cz + iz * step + rand(-0.22, 0.22),
+            s, s, s, pick(palette)
+          );
+        }
+      }
+    }
+  }
+
+  function tree(cx, cy, height, seedOffset, grand = false) {
+    const bark = grand ? '#69503a' : '#725a40';
+    const barkLight = grand ? '#896648' : '#8b6c47';
+    const leaves = grand
+      ? ['#2e6b4e', '#3d8052', '#579b58', '#75ad62', '#8abb6b', '#4d8a61']
+      : ['#397553', '#4b8b58', '#67a15e', '#83b66a', '#5b9360'];
+    const trunkHeight = height * 0.83;
+    for (let z = 0.65; z < trunkHeight; z += 1.75) {
+      const k = z / height;
+      const x = cx + Math.sin(z * 0.34 + seedOffset) * (0.35 + k * 0.75);
+      const y = cy + Math.cos(z * 0.29 + seedOffset) * (0.3 + k * 0.5);
+      const thickness = (grand ? 2.35 : 1.75) * (1 - k * 0.42);
+      cube(x, y, z, thickness, thickness * 0.94, 1.95, bark);
+      if (random() < 0.72) cube(x + thickness * 0.42, y + 0.2, z + 0.25, 0.28, 0.45, 1.25, barkLight);
+      if (random() < 0.45) cube(x - 0.35, y + thickness * 0.43, z + 0.35, 0.5, 0.22, 1.1, '#4e4034');
+    }
+    const branchCount = grand ? 5 : 4;
+    for (let i = 0; i < branchCount; i++) {
+      const angle = seedOffset + i * 2.399 + 0.35;
+      const z = height * (0.53 + i * 0.065);
+      const length = (grand ? 7.2 : 5.4) * rand(0.78, 1.15);
+      const start = [cx + Math.sin(z * 0.34 + seedOffset) * 0.6, cy, z];
+      const end = [cx + Math.cos(angle) * length, cy + Math.sin(angle) * length, z + rand(1.2, 3.1)];
+      branch(start, end, grand ? 0.82 : 0.62, bark);
+      const palette = i % 3 === 0 ? ['#4b8b58', '#75ad62', '#9ac474', '#5b9360'] : leaves;
+      leafCluster(end[0], end[1], end[2] + 0.8, grand ? rand(3.4, 4.5) : rand(2.8, 3.6), grand ? rand(3, 4) : rand(2.5, 3.4), rand(2.0, 2.8), palette);
+    }
+    leafCluster(cx, cy, height, grand ? 5.7 : 4.2, grand ? 4.8 : 3.6, grand ? 2.8 : 2.2, leaves);
+    // Exposed roots make the ancient trunks feel anchored in the island.
+    for (let i = 0; i < 6; i++) {
+      const a = i * Math.PI / 3 + seedOffset;
+      branch([cx, cy, 0.9], [cx + Math.cos(a) * rand(3.5, 5.5), cy + Math.sin(a) * rand(3.5, 5.5), 0.55], grand ? 0.55 : 0.4, bark);
+    }
+    // A few dangling vines and tiny golden leaves.
+    for (let i = 0; i < (grand ? 12 : 6); i++) {
+      const a = rand(0, Math.PI * 2), r = rand(2.5, grand ? 6 : 4);
+      const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
+      const z = height - rand(0.5, 3.5);
+      cube(x, y, z - rand(1.5, 4), 0.16, 0.16, rand(1.5, 4), '#79a85e');
+      cube(x, y, z - 0.2, 0.55, 0.55, 0.35, pick(['#e3bd68', '#a5c66d', '#d7d77b']));
+    }
+  }
+
+  function lantern(x, y, z, color = '#ffd36b', size = 1) {
+    cube(x, y, z + 1.45 * size, 0.12 * size, 0.12 * size, 1.8 * size, '#3c3530');
+    cube(x, y, z + 0.95 * size, 1.0 * size, 1.0 * size, 0.18 * size, '#493a2d');
+    cube(x, y, z, 0.78 * size, 0.78 * size, 0.95 * size, color, { emissive: true });
+    cube(x, y, z - 0.13 * size, 0.95 * size, 0.95 * size, 0.16 * size, '#493a2d');
+    glow(x, y, z + 0.45 * size, 3.0 * size, color, rand(0, 6.28));
+  }
+
+  function hut(cx, cy, z, w, d, roofColor, wallColor) {
+    const platformW = w + 3.0, platformD = d + 3.0;
+    // Stilts and cross-bracing below the warm wooden platform.
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+      const px = cx + sx * (platformW * 0.42), py = cy + sy * (platformD * 0.42);
+      const supportHeight = Math.max(0.8, z - 0.6);
+      cube(px, py, 0.75, 0.72, 0.72, supportHeight, '#5b4232');
+      if (z > 6) cube(px, py, z * 0.42, 0.35, 0.35, z * 0.42, '#80603e');
+    }
+    cube(cx, cy, z - 0.42, platformW, platformD, 0.65, '#684632');
+    for (let i = -Math.floor(platformW / 2); i <= Math.floor(platformW / 2); i++) {
+      cube(cx + i * 1.05, cy, z + 0.23, 0.82, platformD - 0.2, 0.10, i % 2 ? '#a87543' : '#b9834b');
+    }
+    // Main timber walls, with a stepped gable roof.
+    cube(cx, cy, z + 0.32, w, d, 3.75, wallColor);
+    const roofRows = 7;
+    for (let i = 0; i < roofRows; i++) {
+      const u = (i / (roofRows - 1) - 0.5) * 2;
+      const rowW = w / roofRows + 0.18;
+      const rz = z + 4.05 + (1 - Math.abs(u)) * 1.25;
+      cube(cx + u * (w * 0.5), cy, rz, rowW, d + 1.0, 0.34, i % 2 ? roofColor : shade(roofColor, 0.88));
+    }
+    cube(cx, cy, z + 5.38, 0.48, d + 1.25, 0.35, shade(roofColor, 1.12));
+    // Dark timber frame.
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+      cube(cx + sx * (w / 2 - 0.12), cy + sy * (d / 2 + 0.03), z + 0.4, 0.25, 0.22, 3.65, '#60412f');
+    }
+    cube(cx, cy + d / 2 + 0.08, z + 3.75, w, 0.2, 0.22, '#60412f');
+    cube(cx + w / 2 + 0.08, cy, z + 3.75, 0.2, d, 0.22, '#60412f');
+    // Glowing windows and a little door on the camera-facing sides.
+    cube(cx + w / 2 + 0.07, cy - 0.9, z + 1.65, 0.13, 1.25, 1.3, '#ffd37a', { emissive: true });
+    cube(cx + w / 2 + 0.15, cy - 0.9, z + 2.25, 0.12, 1.5, 0.16, '#654331');
+    cube(cx - 1.25, cy + d / 2 + 0.08, z + 1.65, 1.25, 0.13, 1.3, '#ffd37a', { emissive: true });
+    cube(cx - 1.25, cy + d / 2 + 0.15, z + 2.25, 1.5, 0.12, 0.16, '#654331');
+    cube(cx + 1.15, cy + d / 2 + 0.1, z + 0.35, 1.35, 0.18, 2.35, '#49332b');
+    cube(cx + 1.55, cy + d / 2 + 0.22, z + 1.35, 0.18, 0.16, 0.18, '#f4c866', { emissive: true });
+    glow(cx + w / 2 + 0.3, cy - 0.9, z + 2.2, 2.0, '#ffd37a', rand(0, 6.28));
+    glow(cx - 1.25, cy + d / 2 + 0.3, z + 2.2, 2.0, '#ffd37a', rand(0, 6.28));
+    // Flower boxes, railing, and a ladder make each hut feel inhabited.
+    cube(cx + w / 2 + 0.28, cy - 0.9, z + 1.25, 0.5, 1.55, 0.35, '#6c4933');
+    for (let i = -1; i <= 1; i++) cube(cx + w / 2 + 0.32, cy - 0.9 + i * 0.45, z + 1.62, 0.35, 0.35, 0.35, i === 0 ? '#f2a1a8' : '#e7c46f');
+    for (let i = -2; i <= 2; i++) {
+      if (i === 1) continue;
+      cube(cx + i * 1.35, cy + platformD / 2, z + 0.3, 0.18, 0.18, 1.35, '#6a4932');
+    }
+    cube(cx, cy + platformD / 2, z + 1.35, platformW, 0.16, 0.16, '#8b6038');
+    const ladderX = cx + platformW * 0.32, ladderY = cy + platformD / 2 + 0.5;
+    for (const side of [-1, 1]) cube(ladderX + side * 0.42, ladderY, 0.8, 0.14, 0.14, z - 0.5, '#6b4932');
+    for (let rz = 1.3; rz < z; rz += 0.75) cube(ladderX, ladderY, rz, 1.0, 0.16, 0.14, '#a87543');
+    // Chimney and its animated smoke.
+    const chimneyX = cx - w * 0.27, chimneyY = cy - d * 0.18;
+    cube(chimneyX, chimneyY, z + 5.0, 0.78, 0.78, 1.8, '#7d7568');
+    cube(chimneyX, chimneyY, z + 6.75, 0.95, 0.95, 0.22, '#a89a80');
+    smokeSources.push({ x: chimneyX, y: chimneyY, z: z + 7.1 });
+    lantern(cx - platformW * 0.38, cy + platformD * 0.38, z + 1.0, '#ffd36b', 0.8);
+  }
+
+  function bridgePoint(a, b, t, side = 0, extraZ = 0) {
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const length = Math.hypot(dx, dy) || 1;
+    const nx = -dy / length, ny = dx / length;
+    const sway = Math.sin(time * 1.45 + t * 7.0) * 0.13;
+    return [
+      lerp(a[0], b[0], t) + nx * side,
+      lerp(a[1], b[1], t) + ny * side,
+      lerp(a[2], b[2], t) - Math.sin(Math.PI * t) * 1.15 + sway + extraZ
+    ];
+  }
+
+  function makeBridge(a, b, count = 17) {
+    const record = { a, b, count };
+    bridges.push(record);
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const length = Math.hypot(dx, dy) || 1;
+    const nx = -dy / length, ny = dx / length;
+    for (let i = 0; i <= count; i++) {
+      const t = i / count;
+      const p = bridgePoint(a, b, t);
+      const plank = cube(p[0], p[1], p[2] - 0.18, 1.12, 1.12, 0.30, i % 2 ? '#a87543' : '#bd8950', { bridge: true });
+      plank.bridgeData = { a, b, t, phase: i * 0.37 };
+      bridgePlanks.push(plank);
+      if (i % 4 === 0 || i === count) {
+        for (const side of [-1, 1]) {
+          const post = bridgePoint(a, b, t, side * 1.0, 0);
+          cube(post[0], post[1], post[2], 0.18, 0.18, 1.65, '#5b4131');
+        }
+      }
+    }
+    const mid = bridgePoint(a, b, 0.52, 1.0, 1.0);
+    lantern(mid[0], mid[1], mid[2], '#ffc86a', 0.65);
+    // Small rope knots at the ends.
+    for (const end of [a, b]) cube(end[0], end[1], end[2] + 1.1, 0.35, 0.35, 0.35, '#d0a06a');
+  }
+
+  function mushroom(x, y, z, color, size = 1) {
+    cube(x, y, z, 0.34 * size, 0.34 * size, 1.1 * size, '#d4e2bd');
+    cube(x, y, z + 1.0 * size, 1.25 * size, 1.25 * size, 0.34 * size, color, { emissive: true });
+    cube(x, y, z + 1.34 * size, 0.68 * size, 0.68 * size, 0.24 * size, shade(color, 1.18), { emissive: true });
+    glow(x, y, z + 1.2 * size, 2.4 * size, color, rand(0, 6.28));
+  }
+
+  function mushroomCluster(x, y, color) {
+    const count = 3 + Math.floor(random() * 3);
+    for (let i = 0; i < count; i++) {
+      mushroom(x + rand(-1.1, 1.1), y + rand(-1.1, 1.1), 0.78, color, rand(0.65, 1.25));
+    }
+  }
+
+  function buildVillage() {
+    // The central elder and four neighboring giants.
+    tree(-5, -4, 29, 0.4, true);
+    tree(14, 3, 22, 1.7, false);
+    tree(-17, -10, 20, 3.1, false);
+    tree(11, 15, 16, 4.2, false);
+    tree(-18, 12, 15, 5.4, false);
+    // Smaller understory trees frame the huts without hiding their warm windows.
+    for (const [x, y, h, s] of [[-23, -2, 10, 1.2], [22, -10, 12, 2.4], [1, -19, 11, 3.3], [21, 16, 9, 4.1], [-8, 20, 9, 5.2], [-23, 18, 8, 6.1]]) {
+      tree(x, y, h, s, false);
+    }
+
+    // Five distinct dwellings, each with its own roof and silhouette.
+    hut(-1, 2, 9, 6, 5, '#b85f45', '#c58c58');       // Heartwood hall
+    hut(-9, -5, 16, 5, 4, '#527b62', '#b77b4f');    // Canopy lookout
+    hut(14, 4, 8, 5, 4, '#b85f45', '#c58c58');      // Riverside house
+    hut(-17, -10, 7, 4, 4, '#6b7350', '#b9874f');   // Root cellar cottage
+    hut(10, 15, 5, 4, 3, '#9a5b47', '#c58c58');     // Streamside nook
+
+    makeBridge([3, 4, 9.35], [11, 4, 8.35], 18);
+    makeBridge([-5, 5, 9.35], [-14, -7, 7.35], 20);
+    makeBridge([14, 7, 8.35], [10, 13, 5.35], 13);
+
+    // A scattering of luminous mushrooms and tiny forest gardens.
+    mushroomCluster(-12, 4, '#74e0cf');
+    mushroomCluster(5, -10, '#b99af2');
+    mushroomCluster(18, -4, '#72d9c5');
+    mushroomCluster(-9, 15, '#e89ac6');
+    mushroomCluster(4, 18, '#77d8d0');
+    mushroomCluster(-20, -2, '#b99af2');
+    mushroomCluster(8, 8, '#f0b6d4');
+    mushroomCluster(-3, 15, '#75dfc7');
+    for (const [x, y, z, c] of [[3, 5, 9.4, '#ffd36b'], [-11, -1, 16.4, '#ffd36b'], [17, 7, 8.4, '#ffd36b'], [-14, -6, 7.4, '#ffd36b']]) {
+      lantern(x, y, z, c, 0.75);
+    }
+
+    // Rocks, flowers, and little bushes fill the spaces between the giants.
+    for (let i = 0; i < 85; i++) {
+      const x = rand(-24, 24), y = rand(-22, 22);
+      if ((x / 28) ** 2 + (y / 26) ** 2 > 0.9 || Math.abs(x - streamX(y)) < 2.8) continue;
+      const r = random();
+      if (r < 0.34) {
+        cube(x, y, 0.72, rand(0.8, 1.7), rand(0.8, 1.6), rand(0.5, 1.2), pick(['#71817a', '#87958a', '#5e726e']));
+        if (random() < 0.55) cube(x, y, 1.5, 0.9, 0.9, 0.2, '#71a15e');
+      } else if (r < 0.72) {
+        cube(x, y, 0.75, 0.16, 0.16, rand(0.5, 1.0), '#6c9b5c');
+        cube(x, y, 1.25, 0.48, 0.48, 0.35, pick(['#f2c46d', '#e992a0', '#b7a2e8', '#f1e0a0']));
+      } else {
+        cube(x, y, 0.75, rand(0.8, 1.5), rand(0.8, 1.5), rand(0.5, 1.0), pick(['#3f704b', '#588b50', '#72a45d']));
+      }
+    }
+
+    // Fireflies are world-space particles, so they remain part of the diorama.
+    for (let i = 0; i < 48; i++) {
+      fireflies.push({ x: rand(-25, 25), y: rand(-23, 23), z: rand(2, 24), phase: rand(0, Math.PI * 2), speed: rand(0.4, 1.2) });
+    }
+    for (let i = 0; i < 75; i++) stars.push({ x: random(), y: random(), phase: rand(0, 6.28), size: rand(0.5, 1.7) });
+  }
+
+  function resize() {
+    W = window.innerWidth;
+    H = window.innerHeight;
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.max(1, Math.floor(W * DPR));
+    canvas.height = Math.max(1, Math.floor(H * DPR));
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    baseScale = Math.min(W / 72, H / 62);
+    scale = baseScale * zoom;
+  }
+
+  function project(x, y, z) {
+    const rx = x * view.co - y * view.si;
+    const ry = x * view.si + y * view.co;
+    return {
+      x: W * 0.5 + (rx - ry) * 0.8660254 * scale,
+      y: H * 0.60 + (rx + ry) * tilt * scale - z * scale,
+      d: rx + ry
+    };
+  }
+
+  function polygon(points, fill, stroke = 'rgba(12,28,30,.18)', width = 0.55) {
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+    if (width > 0) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = width;
+      ctx.stroke();
+    }
+  }
+
+  function drawCube(c) {
+    const x0 = c.x - c.w / 2, x1 = c.x + c.w / 2;
+    const y0 = c.y - c.d / 2, y1 = c.y + c.d / 2;
+    const z0 = c.z, z1 = c.z + c.h;
+    const p = (x, y, z) => project(x, y, z);
+    const xf = view.sx > 0 ? x1 : x0;
+    const yf = view.sy > 0 ? y1 : y0;
+    const xFace = [p(xf, y0, z0), p(xf, y1, z0), p(xf, y1, z1), p(xf, y0, z1)];
+    const yFace = [p(x0, yf, z0), p(x1, yf, z0), p(x1, yf, z1), p(x0, yf, z1)];
+    const top = [p(x0, y0, z1), p(x1, y0, z1), p(x1, y1, z1), p(x0, y1, z1)];
+    ctx.globalAlpha = c.alpha === undefined ? 1 : c.alpha;
+    const width = Math.max(0.25, Math.min(0.65, scale * 0.055));
+    polygon(xFace, shade(c.color, c.emissive ? 0.92 : 0.72), 'rgba(15,28,28,.16)', width);
+    polygon(yFace, shade(c.color, c.emissive ? 0.78 : 0.51), 'rgba(15,28,28,.18)', width);
+    polygon(top, shade(c.color, c.emissive ? 1.10 : 1.12), 'rgba(238,242,190,.13)', width);
+    ctx.globalAlpha = 1;
+  }
+
+  function drawBackground(t) {
+    const sky = ctx.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, '#071c2b');
+    sky.addColorStop(0.52, '#123b42');
+    sky.addColorStop(1, '#1c4a46');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, H);
+    const halo = ctx.createRadialGradient(W * 0.53, H * 0.42, 0, W * 0.53, H * 0.42, Math.max(W, H) * 0.62);
+    halo.addColorStop(0, 'rgba(92,142,105,.20)');
+    halo.addColorStop(0.45, 'rgba(38,93,83,.10)');
+    halo.addColorStop(1, 'rgba(3,18,28,0)');
+    ctx.fillStyle = halo;
+    ctx.fillRect(0, 0, W, H);
+    for (const s of stars) {
+      const a = 0.12 + 0.16 * (0.5 + 0.5 * Math.sin(t * 0.7 + s.phase));
+      ctx.fillStyle = 'rgba(197,225,184,' + a + ')';
+      ctx.fillRect(s.x * W, s.y * H * 0.72, s.size, s.size);
+    }
+    // Low mist bands give the floating island a soft, atmospheric base.
+    for (let i = 0; i < 3; i++) {
+      const y = H * (0.73 + i * 0.075);
+      const mist = ctx.createLinearGradient(0, y - 25, 0, y + 25);
+      mist.addColorStop(0, 'rgba(137,183,157,0)');
+      mist.addColorStop(0.5, 'rgba(137,183,157,' + (0.035 + i * 0.012) + ')');
+      mist.addColorStop(1, 'rgba(137,183,157,0)');
+      ctx.fillStyle = mist;
+      ctx.fillRect(0, y - 25, W, 50);
+    }
+  }
+
+  function drawWaterHighlights(t) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (let i = 0; i < water.length; i++) {
+      const c = water[i];
+      if (i % 3 !== 0) continue;
+      const p1 = project(c.x - 0.55, c.y - 0.15, c.z + c.h + 0.025);
+      const p2 = project(c.x + 0.55, c.y + 0.15, c.z + c.h + 0.025);
+      const shimmer = 0.22 + 0.18 * Math.sin(t * 2.2 + i * 1.7);
+      ctx.strokeStyle = 'rgba(174,239,214,' + shimmer + ')';
+      ctx.lineWidth = Math.max(0.8, scale * 0.11);
+      ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawBridgeRopes() {
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const b of bridges) {
+      for (const side of [-1, 1]) {
+        for (const height of [0.25, 1.35]) {
+          ctx.beginPath();
+          for (let i = 0; i <= 32; i++) {
+            const p = bridgePoint(b.a, b.b, i / 32, side * 1.0, height);
+            const q = project(p[0], p[1], p[2]);
+            if (i === 0) ctx.moveTo(q.x, q.y); else ctx.lineTo(q.x, q.y);
+          }
+          ctx.strokeStyle = height > 1 ? 'rgba(211,166,105,.88)' : 'rgba(87,60,42,.85)';
+          ctx.lineWidth = Math.max(0.8, scale * (height > 1 ? 0.12 : 0.09));
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawSmoke(t) {
+    ctx.save();
+    for (const source of smokeSources) {
+      for (let i = 0; i < 6; i++) {
+        const age = (t * 0.16 + i / 6) % 1;
+        const p = project(source.x + Math.sin(age * 5 + i) * 0.45, source.y, source.z + age * 5.2);
+        const size = (0.35 + age * 0.95) * scale;
+        ctx.globalAlpha = (1 - age) * 0.18;
+        ctx.fillStyle = '#d7e3d3';
+        ctx.fillRect(p.x - size / 2, p.y - size / 2, size, size);
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawGlows(t) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const g of glows) {
+      const p = project(g.x, g.y, g.z);
+      const flicker = 0.88 + 0.12 * Math.sin(t * 3.1 + g.phase) + 0.05 * Math.sin(t * 7.7 + g.phase);
+      const radius = g.r * scale * flicker;
+      const gradient = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, radius);
+      gradient.addColorStop(0, alpha(g.color, 0.24 * flicker));
+      gradient.addColorStop(0.28, alpha(g.color, 0.12 * flicker));
+      gradient.addColorStop(1, alpha(g.color, 0));
+      ctx.fillStyle = gradient;
+      ctx.fillRect(p.x - radius, p.y - radius, radius * 2, radius * 2);
+    }
+    ctx.restore();
+  }
+
+  function drawFireflies(t) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const f of fireflies) {
+      const x = f.x + Math.sin(t * f.speed + f.phase) * 1.1;
+      const y = f.y + Math.cos(t * f.speed * 0.8 + f.phase) * 0.8;
+      const z = f.z + Math.sin(t * 0.9 + f.phase) * 0.65;
+      const p = project(x, y, z);
+      const a = 0.35 + 0.55 * (0.5 + 0.5 * Math.sin(t * 2.5 + f.phase));
+      const s = Math.max(1.2, scale * 0.16);
+      ctx.fillStyle = 'rgba(255,239,143,' + (a * 0.18) + ')';
+      ctx.fillRect(p.x - s * 2, p.y - s * 2, s * 4, s * 4);
+      ctx.fillStyle = 'rgba(255,244,172,' + a + ')';
+      ctx.fillRect(p.x - s / 2, p.y - s / 2, s, s);
+    }
+    ctx.restore();
+  }
+
+  function drawVignette() {
+    const vignette = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.18, W / 2, H / 2, Math.max(W, H) * 0.72);
+    vignette.addColorStop(0, 'rgba(2,12,20,0)');
+    vignette.addColorStop(0.72, 'rgba(2,12,20,.04)');
+    vignette.addColorStop(1, 'rgba(2,12,20,.38)');
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  function updateDynamic(t) {
+    scale = baseScale * zoom;
+    view.co = Math.cos(yaw); view.si = Math.sin(yaw);
+    view.sx = view.co + view.si >= 0 ? 1 : -1;
+    view.sy = view.co - view.si >= 0 ? 1 : -1;
+    for (const p of bridgePlanks) {
+      const d = p.bridgeData;
+      const point = bridgePoint(d.a, d.b, d.t);
+      p.x = point[0]; p.y = point[1]; p.z = point[2] - 0.18;
+    }
+    const waterColors = ['#287f91', '#2c8e9b', '#347f91', '#3b9ca4'];
+    for (let i = 0; i < water.length; i++) {
+      water[i].color = waterColors[Math.floor((Math.sin(t * 1.8 + i * 0.73) + 1) * 1.999)];
+    }
+    for (const c of cubes) {
+      c._depth = c.x * (view.co + view.si) + c.y * (view.co - view.si) + c.z * 0.002;
+    }
+    cubes.sort((a, b) => a._depth - b._depth || a.z - b.z);
+  }
+
+  function frame(ms) {
+    const t = ms * 0.001;
+    const dt = previousTime ? Math.min(0.05, (ms - previousTime) / 1000) : 0.016;
+    previousTime = ms;
+    time = t;
+    if (autoOrbit && !dragging) yaw += dt * 0.025;
+    updateDynamic(t);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    drawBackground(t);
+    for (const c of cubes) drawCube(c);
+    drawWaterHighlights(t);
+    drawBridgeRopes();
+    drawSmoke(t);
+    drawGlows(t);
+    drawFireflies(t);
+    drawVignette();
+    requestAnimationFrame(frame);
+  }
+
+  canvas.addEventListener('pointerdown', (event) => {
+    dragging = true;
+    lastPointerX = event.clientX; lastPointerY = event.clientY;
+    canvas.setPointerCapture(event.pointerId);
+  });
+  canvas.addEventListener('pointermove', (event) => {
+    if (!dragging) return;
+    const dx = event.clientX - lastPointerX, dy = event.clientY - lastPointerY;
+    lastPointerX = event.clientX; lastPointerY = event.clientY;
+    yaw += dx * 0.006;
+    tilt = clamp(tilt + dy * 0.003, 0.25, 0.85);
+  });
+  const endDrag = () => { dragging = false; };
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
+  canvas.addEventListener('wheel', (event) => {
+    event.preventDefault();
+    zoom = clamp(zoom * Math.exp(-event.deltaY * 0.001), 0.65, 1.8);
+  }, { passive: false });
+  window.addEventListener('resize', resize);
+  orbitButton.addEventListener('click', () => {
+    autoOrbit = !autoOrbit;
+    orbitButton.textContent = autoOrbit ? 'Pause orbit' : 'Resume orbit';
+  });
+  function toggleUI() { document.body.classList.toggle('clean'); }
+  hideButton.addEventListener('click', toggleUI);
+  restoreButton.addEventListener('click', toggleUI);
+  window.addEventListener('keydown', (event) => {
+    if (event.key.toLowerCase() === 'h') toggleUI();
+    if (event.code === 'Space') {
+      event.preventDefault();
+      autoOrbit = !autoOrbit;
+      orbitButton.textContent = autoOrbit ? 'Pause orbit' : 'Resume orbit';
+    }
+  });
+
+  buildTerrain();
+  buildVillage();
+  document.getElementById('voxel-count').textContent = cubes.length.toLocaleString() + ' voxels · living forest';
+  resize();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

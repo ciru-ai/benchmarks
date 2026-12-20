@@ -1,0 +1,855 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The Sunken Temple — Voxel Jungle</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --ink: #f3f0d8;
+    --muted: #c2d5bd;
+    --line: rgba(225, 244, 205, .22);
+  }
+  * { box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+  body {
+    background: #315f5c;
+    color: var(--ink);
+    font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  #scene {
+    position: fixed;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    cursor: grab;
+    touch-action: none;
+  }
+  #scene:active { cursor: grabbing; }
+  .vignette {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    background:
+      linear-gradient(180deg, rgba(5, 24, 27, .18), transparent 25%, transparent 70%, rgba(5, 20, 20, .28)),
+      radial-gradient(ellipse at center, transparent 48%, rgba(4, 19, 20, .25) 100%);
+  }
+  .hud {
+    position: fixed;
+    z-index: 2;
+    pointer-events: none;
+    transition: opacity .25s ease, transform .25s ease;
+  }
+  header.hud {
+    top: 28px;
+    left: 32px;
+    max-width: min(440px, calc(100vw - 64px));
+  }
+  .eyebrow {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin-bottom: 10px;
+    color: #d8efb5;
+    font-size: 10px;
+    font-weight: 750;
+    letter-spacing: .22em;
+    text-transform: uppercase;
+  }
+  .eyebrow::before {
+    content: "";
+    width: 22px;
+    height: 2px;
+    background: #d6ef9e;
+    box-shadow: 0 0 12px rgba(201, 255, 157, .6);
+  }
+  h1 {
+    margin: 0;
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: clamp(28px, 4vw, 52px);
+    font-weight: 400;
+    line-height: .98;
+    letter-spacing: -.045em;
+    text-shadow: 0 3px 24px rgba(3, 20, 18, .35);
+  }
+  .subtitle {
+    margin: 12px 0 0;
+    color: var(--muted);
+    font-size: 12px;
+    letter-spacing: .04em;
+  }
+  .stats {
+    position: fixed;
+    z-index: 2;
+    top: 30px;
+    right: 32px;
+    display: flex;
+    gap: 22px;
+    text-align: right;
+    pointer-events: none;
+    transition: opacity .25s ease;
+  }
+  .stat strong {
+    display: block;
+    font-size: 17px;
+    font-weight: 500;
+    letter-spacing: -.03em;
+  }
+  .stat span {
+    display: block;
+    margin-top: 4px;
+    color: var(--muted);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: .16em;
+    text-transform: uppercase;
+  }
+  #hint {
+    left: 32px;
+    bottom: 30px;
+    color: rgba(230, 241, 211, .72);
+    font-size: 11px;
+    letter-spacing: .04em;
+  }
+  #hint b { color: #eff8d9; font-weight: 600; }
+  #controls {
+    right: 28px;
+    bottom: 24px;
+    display: flex;
+    gap: 7px;
+    pointer-events: auto;
+  }
+  button {
+    appearance: none;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 9px 14px;
+    background: rgba(10, 30, 25, .52);
+    color: #eef5dc;
+    font: 600 10px/1 ui-sans-serif, system-ui, sans-serif;
+    letter-spacing: .06em;
+    cursor: pointer;
+    backdrop-filter: blur(12px);
+    transition: background .18s ease, border-color .18s ease, transform .18s ease;
+  }
+  button:hover { background: rgba(207, 238, 173, .18); border-color: rgba(225, 244, 205, .5); transform: translateY(-1px); }
+  button:focus-visible { outline: 2px solid #d6ef9e; outline-offset: 3px; }
+  body.clean .hud, body.clean .stats { opacity: 0; pointer-events: none; }
+  body.clean #controls { opacity: 0; pointer-events: none; }
+  #fallback {
+    position: fixed;
+    z-index: 5;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 30px;
+    background: #173d3b;
+    color: #eff5d9;
+    text-align: center;
+    font-size: 16px;
+  }
+  #fallback[hidden] { display: none; }
+  @media (max-width: 600px) {
+    header.hud { top: 20px; left: 20px; }
+    .stats { top: auto; right: 20px; bottom: 78px; gap: 14px; }
+    .stat strong { font-size: 14px; }
+    #hint { left: 20px; bottom: 24px; max-width: 180px; line-height: 1.5; }
+    #controls { right: 14px; bottom: 16px; }
+    button { padding: 8px 10px; font-size: 9px; }
+  }
+</style>
+</head>
+<body>
+<canvas id="scene" aria-label="Interactive voxel scene of an overgrown ancient jungle temple"></canvas>
+<div class="vignette"></div>
+<header class="hud">
+  <div class="eyebrow">Voxel expedition · 05</div>
+  <h1>The Sunken<br>Temple</h1>
+  <p class="subtitle">An ancient sanctuary, reclaimed by the jungle.</p>
+</header>
+<div class="stats" aria-label="Scene statistics">
+  <div class="stat"><strong id="voxel-count">—</strong><span>voxels</span></div>
+  <div class="stat"><strong id="face-count">—</strong><span>visible faces</span></div>
+</div>
+<div id="hint" class="hud"><b>Drag</b> to orbit &nbsp;·&nbsp; <b>Scroll</b> to zoom &nbsp;·&nbsp; <b>Shift + drag</b> to pan<br><b>H</b> hides the interface</div>
+<nav id="controls" class="hud" aria-label="Scene controls">
+  <button id="orbit" type="button" aria-pressed="true">Pause orbit</button>
+  <button id="reset" type="button">Reset view</button>
+  <button id="clean" type="button">Clean view</button>
+</nav>
+<div id="fallback" hidden>This voxel world needs a browser with WebGL enabled.</div>
+<script>
+(() => {
+  'use strict';
+
+  const canvas = document.getElementById('scene');
+  const gl = canvas.getContext('webgl', { antialias: true, alpha: false, powerPreference: 'high-performance' })
+    || canvas.getContext('experimental-webgl');
+  if (!gl) {
+    document.getElementById('fallback').hidden = false;
+    return;
+  }
+
+  // A tiny deterministic voxel foundry. Everything is generated locally; the
+  // page has no imports, images, fonts, or other network dependencies.
+  let seed = 0x51a7e;
+  const random = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const hash = (x, y, z) => {
+    const n = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453123;
+    return n - Math.floor(n);
+  };
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const colorCache = new Map();
+  function rgb(hex) {
+    if (colorCache.has(hex)) return colorCache.get(hex);
+    const c = [parseInt(hex.slice(1, 3), 16) / 255, parseInt(hex.slice(3, 5), 16) / 255, parseInt(hex.slice(5, 7), 16) / 255];
+    colorCache.set(hex, c);
+    return c;
+  }
+  const choose = (list) => list[Math.floor(random() * list.length)];
+  const key = (x, y, z) => x + ',' + y + ',' + z;
+  const voxels = new Map();
+  const ground = new Map();
+  const glowPoints = [];
+
+  function put(x, y, z, color, emit = 0, water = 0) {
+    x = Math.round(x); y = Math.round(y); z = Math.round(z);
+    if (typeof color === 'function') color = color(x, y, z);
+    const c = Array.isArray(color) ? color : rgb(color);
+    voxels.set(key(x, y, z), { x, y, z, c, emit, water });
+  }
+  function remove(x, y, z) { voxels.delete(key(x, y, z)); }
+  function box(x0, y0, z0, x1, y1, z1, color, emit = 0, water = 0) {
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) put(x, y, z, color, emit, water);
+  }
+  function gh(x, z) { return ground.get(x + ',' + z) ?? 3; }
+
+  const stone = ['#858b76', '#999b7e', '#737e6d', '#aaa58a', '#687568', '#b0aa8d'];
+  const darkStone = ['#4e6258', '#5d6d5d', '#43594f', '#6b7661'];
+  const moss = ['#477b45', '#5b914c', '#6aa552', '#35694a', '#83ad58'];
+  const leaves = ['#246346', '#2f7c4d', '#3e9454', '#58a95b', '#75b85e', '#2b8060', '#8abb63'];
+  const palms = ['#2c7951', '#429b58', '#66ad5c', '#8abd62', '#1f6650'];
+  const soil = ['#655b43', '#756247', '#504f3e', '#847253'];
+  const water = ['#168f91', '#1da6a0', '#28b7aa', '#138387', '#42c5b2'];
+  const sand = ['#b6aa7d', '#c5b98b', '#9f9c75', '#d0c294'];
+
+  function stoneColor(x, y, z) {
+    const h = hash(x, y, z);
+    if (h > .82 && y > 3) return choose(moss);
+    return stone[Math.floor(h * stone.length)];
+  }
+
+  // A rounded, slightly ragged island with a deep rocky underside.
+  for (let x = -18; x <= 18; x++) {
+    for (let z = -18; z <= 18; z++) {
+      const nx = x / 18, nz = z / 18;
+      const edge = Math.pow(Math.abs(nx), 4) + Math.pow(Math.abs(nz), 4);
+      if (edge > 1 + (hash(x, 9, z) - .5) * .13) continue;
+      let h = 3 + Math.round(1.1 * Math.sin(x * .43) + .9 * Math.cos(z * .39) + .8 * Math.sin((x + z) * .24));
+      h = clamp(h, 2, 6);
+      const depth = 4 + Math.floor(hash(x, 4, z) * 4) + Math.floor((1 - edge) * 3);
+      for (let y = h - depth; y <= h; y++) {
+        let color;
+        if (y === h) color = hash(x, 2, z) > .78 ? choose(sand) : choose(moss);
+        else if (y === h - 1) color = choose(soil);
+        else color = darkStone[Math.floor(hash(x, y, z) * darkStone.length)];
+        put(x, y, z, color);
+      }
+      ground.set(x + ',' + z, h);
+    }
+  }
+
+  // The cenote is carved into the island rather than laid on top of it.
+  const poolX = 1, poolZ = 10;
+  function poolDistance(x, z) {
+    return Math.hypot(x - poolX, z - poolZ) + .35 * Math.sin(x * 1.7 + z * .8);
+  }
+  function inPool(x, z, pad = 0) { return poolDistance(x, z) < 6.15 + pad; }
+  for (let x = -7; x <= 9; x++) {
+    for (let z = 3; z <= 17; z++) {
+      if (!inPool(x, z)) continue;
+      for (let y = 1; y <= 10; y++) remove(x, y, z);
+      put(x, 0, z, choose(darkStone));
+      put(x, 1, z, choose(water), 0, 1);
+      put(x, 2, z, choose(water), 0, 1);
+      ground.set(x + ',' + z, 0);
+    }
+  }
+  // Pale, mineral-rich banks and a few submerged glowing stones.
+  for (let x = -8; x <= 10; x++) for (let z = 2; z <= 18; z++) {
+    const d = poolDistance(x, z);
+    if (d >= 6.15 && d < 7.25 && ground.has(x + ',' + z)) {
+      const y = gh(x, z);
+      if (y > 2) put(x, y, z, choose(sand));
+    }
+    if (inPool(x, z) && hash(x, 8, z) > .94) put(x, 1, z, '#65e6c5', 1, 1);
+  }
+
+  // Foundation and six weathered, moss-flecked pyramid terraces.
+  const px = 0, pz = -5, base = 4;
+  for (let x = -8; x <= 8; x++) for (let z = -13; z <= 2; z++) {
+    for (let y = 0; y < base; y++) put(x, y, z, stoneColor(x, y, z));
+  }
+  for (let level = 0; level < 6; level++) {
+    const half = 7 - level, y = base + level;
+    for (let x = -half; x <= half; x++) for (let z = -half; z <= half; z++) {
+      const edge = Math.abs(x) === half || Math.abs(z) === half;
+      let color = stoneColor(px + x, y, pz + z);
+      if (edge && hash(x, level, z) > .67) color = choose(moss);
+      if ((x + z + level) % 11 === 0) color = '#c0b78f';
+      put(px + x, y, pz + z, color);
+    }
+  }
+
+  // A broad summit platform and a corbelled shrine with a deep doorway.
+  const floorY = base + 6;
+  box(-3, floorY, -8, 3, floorY, -2, (x, y, z) => hash(x, y, z) > .72 ? choose(moss) : choose(stone));
+  for (let x = -2; x <= 2; x++) for (let z = -7; z <= -3; z++) {
+    for (let y = floorY + 1; y <= floorY + 3; y++) {
+      if (Math.abs(x) !== 2 && z !== -7 && z !== -3) continue;
+      put(x, y, z, hash(x, y, z) > .76 ? choose(moss) : choose(stone));
+    }
+  }
+  // Open the central door and place a dark, glowing idol inside it.
+  for (let y = floorY + 1; y <= floorY + 3; y++) remove(0, y, -3);
+  box(0, floorY + 1, -6, 0, floorY + 3, -6, '#183c36');
+  put(0, floorY + 1, -5, '#58e2bd', 1);
+  put(0, floorY + 2, -5, '#8affcf', 1);
+  put(0, floorY + 3, -5, '#2bbca8', 1);
+  // Golden jambs and carvings.
+  for (const x of [-1, 1]) for (let y = floorY + 1; y <= floorY + 3; y++) put(x, y, -2, '#d5b65e');
+  for (const x of [-2, 2]) {
+    put(x, floorY + 2, -2, '#6ce0b5', 1);
+    put(x, floorY + 3, -2, '#d5b65e');
+  }
+  box(-3, floorY + 4, -8, 3, floorY + 4, -2, choose(stone));
+  box(-2, floorY + 5, -7, 2, floorY + 5, -3, choose(stone));
+  box(-1, floorY + 6, -6, 1, floorY + 6, -4, choose(stone));
+  box(0, floorY + 7, -5, 0, floorY + 9, -5, '#b99b52');
+  put(0, floorY + 10, -5, '#e2c66c');
+  // Roof moss and little turquoise inlays.
+  for (let x = -3; x <= 3; x++) for (let z = -8; z <= -2; z++) {
+    if (hash(x, 20, z) > .76) put(x, floorY + 4, z, choose(moss));
+  }
+  put(-2, floorY + 5, -2, '#69d9b3', 1);
+  put(2, floorY + 5, -2, '#69d9b3', 1);
+
+  // The stair climbs directly into the shrine doorway.
+  for (let step = 0; step <= 6; step++) {
+    const z = 3 - step, y = base + step;
+    for (let x = -1; x <= 1; x++) {
+      for (let yy = base; yy <= y; yy++) put(x, yy, z, stoneColor(x, yy, z));
+      if (step % 2 === 0) put(x, y, z, '#c7b77f');
+    }
+    if (step < 6) {
+      put(-2, y, z, '#d1b75f');
+      put(2, y, z, '#d1b75f');
+    }
+  }
+
+  // Rocky spring outcrops feed two animated waterfall ribbons.
+  for (let x = -11; x <= -7; x++) for (let z = 2; z <= 5; z++) {
+    let h = 9 + Math.floor(hash(x, 30, z) * 3);
+    if (x >= -9 && z >= 3) h = 11;
+    for (let y = 1; y <= h; y++) put(x, y, z, y === h ? choose(moss) : choose(darkStone));
+  }
+  for (let x = -8; x <= -5; x++) for (let z = 4; z <= 5; z++) put(x, 12, z, choose(water), 0, 1);
+  for (let x = -5; x <= -4; x++) for (let y = 3; y <= 12; y++) {
+    put(x, y, 5, y % 3 === 0 ? '#8adfd0' : choose(water), 0, 1);
+    if (y % 4 === 0) put(x + (y % 8 === 0 ? 1 : -1), y, 5, '#b4f2dc', 1, 1);
+  }
+  for (let x = -5; x <= -2; x++) for (let z = 6; z <= 8; z++) {
+    if (hash(x, 40, z) > .32) put(x, 3, z, choose(['#b9f4dc', '#70ddc9', '#e0f8df']), 1, 1);
+  }
+  for (let x = 9; x <= 12; x++) for (let z = 3; z <= 5; z++) {
+    const h = 7 + Math.floor(hash(x, 50, z) * 2);
+    for (let y = 1; y <= h; y++) put(x, y, z, y === h ? choose(moss) : choose(darkStone));
+  }
+  for (let x = 7; x <= 9; x++) for (let z = 5; z <= 6; z++) put(x, 9, z, choose(water), 0, 1);
+  for (let x = 6; x <= 7; x++) for (let y = 3; y <= 9; y++) put(x, y, 6, y % 3 === 0 ? '#a4edda' : choose(water), 0, 1);
+  for (let x = 4; x <= 7; x++) for (let z = 7; z <= 9; z++) {
+    if (hash(x, 60, z) > .42) put(x, 3, z, choose(['#c8f6df', '#72e0cb']), 1, 1);
+  }
+
+  // Broken ceremonial columns and fallen masonry around the pool.
+  function column(x, z, h) {
+    const y = gh(x, z) + 1;
+    for (let i = 0; i < h; i++) {
+      put(x, y + i, z, stoneColor(x, y + i, z));
+      if (i % 3 === 0) {
+        put(x + 1, y + i, z, choose(stone));
+        put(x, y + i, z + 1, choose(stone));
+        put(x + 1, y + i, z + 1, choose(stone));
+      }
+    }
+    put(x, y + h, z, choose(moss));
+  }
+  column(-9, 9, 4); column(10, 11, 3); column(-7, 15, 2); column(12, 3, 4);
+  for (const [x, z] of [[-10, 10], [11, 12], [-6, 16], [13, 4], [8, 14]]) {
+    const y = gh(x, z) + 1;
+    box(x, y, z, x + 1, y, z + 1, choose(stone));
+    if (hash(x, 70, z) > .5) put(x + 1, y + 1, z, choose(moss));
+  }
+
+  function vine(x, y, z, length) {
+    for (let i = 0; i < length; i++) {
+      const xx = x + (i > 1 && hash(x, i, z) > .72 ? 1 : 0);
+      put(xx, y - i, z, i % 3 === 0 ? '#79ad58' : choose(leaves));
+      if (i % 2 === 0) put(xx + 1, y - i, z, choose(leaves));
+    }
+  }
+  // Vines cascade from the temple and terrace edges.
+  for (const [x, y, z, len] of [
+    [-6, base + 1, 2, 5], [6, base + 1, 2, 6], [-4, base + 3, 0, 4],
+    [4, base + 4, -1, 5], [-3, floorY + 4, -2, 6], [3, floorY + 4, -2, 5],
+    [-2, floorY + 6, -3, 4], [2, floorY + 7, -4, 5], [-7, base + 2, -3, 4]
+  ]) vine(x, y, z, len);
+
+  function tree(x, z, h, large = false) {
+    const y = gh(x, z) + 1;
+    for (let i = 0; i < h; i++) {
+      const xx = x + Math.floor(i / Math.max(4, h - 2));
+      put(xx, y + i, z, i % 3 === 0 ? '#806044' : '#5c4934');
+      if (i > 2 && i % 3 === 0) put(xx + 1, y + i, z, '#6d5138');
+    }
+    const topX = x + Math.floor((h - 1) / Math.max(4, h - 2)), topY = y + h;
+    const radius = large ? 4 : 3;
+    for (let dx = -radius; dx <= radius; dx++) for (let dy = -2; dy <= 2; dy++) for (let dz = -radius; dz <= radius; dz++) {
+      const d = (dx * dx) / (radius * radius) + (dy * dy) / 5 + (dz * dz) / (radius * radius);
+      if (d < 1.15 && hash(x + dx, topY + dy, z + dz) > .13) {
+        put(topX + dx, topY + dy, z + dz, choose(leaves));
+      }
+    }
+    // A few blocky branches make the silhouette read as a tropical tree.
+    for (const [dx, dz] of [[-2, 0], [2, 1], [0, -2], [1, 2]]) {
+      put(topX + dx, topY - 2, z + dz, '#654b34');
+      put(topX + dx, topY - 1, z + dz, choose(leaves));
+    }
+    for (let i = 0; i < 3; i++) {
+      const dx = Math.floor(random() * (radius * 2 + 1)) - radius;
+      const dz = Math.floor(random() * (radius * 2 + 1)) - radius;
+      vine(topX + dx, topY - 1, z + dz, 2 + Math.floor(random() * 4));
+    }
+  }
+
+  function palm(x, z, h) {
+    const y = gh(x, z) + 1;
+    for (let i = 0; i < h; i++) {
+      const xx = x + Math.floor(i / 3);
+      put(xx, y + i, z, i % 2 ? '#8a6742' : '#644c35');
+    }
+    const tx = x + Math.floor((h - 1) / 3), ty = y + h;
+    const directions = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]];
+    for (const [dx, dz] of directions) {
+      const length = 3 + Math.floor(random() * 3);
+      for (let j = 1; j <= length; j++) {
+        const xx = tx + Math.round(dx * j), zz = z + Math.round(dz * j);
+        const yy = ty - Math.floor(j * j / 5);
+        put(xx, yy, zz, choose(palms));
+        if (j < 3) put(xx, yy + 1, zz, choose(palms));
+        if (j === 2 && dx !== 0 && dz !== 0) put(xx + (dz !== 0 ? 1 : 0), yy, zz + (dx !== 0 ? 1 : 0), '#9bc867');
+      }
+    }
+    put(tx, ty - 1, z, '#6b4b31');
+    put(tx + 1, ty - 1, z, '#6b4b31');
+  }
+
+  // Deliberately placed silhouettes leave the pyramid and water visible.
+  tree(-13, -10, 9, true); tree(12, -11, 10, true); tree(-14, 1, 8, true);
+  tree(14, 0, 9, true); tree(-12, 13, 8, true); tree(12, 14, 9, true);
+  tree(-7, -15, 8, true); tree(7, -15, 9, true); tree(15, -5, 7);
+  tree(-15, -4, 7); tree(15, 9, 7); tree(-14, 16, 6);
+  palm(-7, 12, 7); palm(9, 12, 8); palm(12, 6, 6); palm(-10, 16, 6); palm(6, 16, 7);
+
+  function fern(x, z, scale = 1) {
+    const y = gh(x, z) + 1;
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1]]) {
+      for (let j = 1; j <= 3; j++) {
+        const xx = x + Math.round(dx * j * scale), zz = z + Math.round(dz * j * scale);
+        put(xx, y + Math.max(0, 3 - j), zz, choose(leaves));
+      }
+    }
+    put(x, y, z, '#8cbc62');
+  }
+  for (const [x, z] of [[-10, 7], [8, 7], [-8, 17], [10, 16], [-13, 7], [14, 12], [-4, -14], [4, -14], [13, -7], [-14, 10]]) fern(x, z, 1);
+  for (let i = 0; i < 42; i++) {
+    const x = Math.floor(random() * 33) - 16, z = Math.floor(random() * 33) - 16;
+    if (!ground.has(x + ',' + z) || inPool(x, z, 1) || (Math.abs(x) < 9 && z > -14 && z < 5)) continue;
+    const y = gh(x, z) + 1;
+    put(x, y, z, choose(leaves));
+    if (i % 4 === 0) put(x, y + 1, z, choose(['#f2a65a', '#ef7e9b', '#f4d36a', '#b5e575']));
+  }
+
+  // Lotus pads and luminous cenote flowers.
+  for (const [x, z] of [[-2, 12], [3, 13], [5, 9], [-4, 10], [1, 7]]) {
+    if (!inPool(x, z)) continue;
+    put(x, 3, z, '#5ca66a');
+    put(x + 1, 3, z, '#79bd72');
+    put(x, 4, z, '#f3a1b5');
+    put(x, 5, z, '#ffe19a', 1);
+    glowPoints.push({ p: [x, 4.5, z], c: [0.35, 1, .75], size: 18, phase: random() * 6, motion: 0 });
+  }
+
+  function torch(x, y, z) {
+    for (let i = 0; i < 3; i++) put(x, y + i, z, i === 2 ? '#a07442' : '#664331');
+    put(x, y + 3, z, '#f28b32', 2);
+    put(x, y + 4, z, '#ffd45e', 2);
+    put(x, y + 5, z, '#fff0a0', 2);
+    glowPoints.push({ p: [x, y + 4, z], c: [1, .42, .08], size: 72, phase: random() * 6, motion: 0 });
+  }
+  torch(-3, gh(-3, 4) + 1, 4); torch(3, gh(3, 4) + 1, 4);
+  torch(-8, gh(-8, 10) + 1, 10); torch(10, gh(10, 9) + 1, 9);
+  torch(-2, floorY + 1, -2); torch(2, floorY + 1, -2);
+
+  // Fireflies and waterfall spray are rendered as soft, additive voxel lights.
+  for (let i = 0; i < 54; i++) {
+    const x = Math.floor(random() * 30) - 15;
+    const z = Math.floor(random() * 30) - 15;
+    const y = 5 + random() * 13;
+    glowPoints.push({ p: [x, y, z], c: random() > .25 ? [.65, 1, .35] : [.25, 1, .8], size: 7 + random() * 7, phase: random() * 20, motion: 1 });
+  }
+  for (let i = 0; i < 22; i++) {
+    const left = i < 13;
+    glowPoints.push({
+      p: left ? [-4 + random() * 3, 3 + random() * 4, 6 + random() * 3] : [5 + random() * 3, 3 + random() * 3, 7 + random() * 3],
+      c: [.55, 1, .85], size: 5 + random() * 8, phase: random() * 8, motion: 2
+    });
+  }
+
+  // Build only exposed cube faces. This keeps the diorama detailed without
+  // drawing the interior of the island or the solid pyramid.
+  const faces = [
+    { n: [1, 0, 0], v: [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]] },
+    { n: [-1, 0, 0], v: [[0, 0, 1], [0, 1, 1], [0, 1, 0], [0, 0, 0]] },
+    { n: [0, 1, 0], v: [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]] },
+    { n: [0, -1, 0], v: [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]] },
+    { n: [0, 0, 1], v: [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]] },
+    { n: [0, 0, -1], v: [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]] }
+  ];
+  const positions = [], normals = [], colors = [], flags = [];
+  let faceCount = 0;
+  const order = [0, 1, 2, 0, 2, 3];
+  for (const v of voxels.values()) {
+    for (const face of faces) {
+      const n = face.n;
+      if (voxels.has(key(v.x + n[0], v.y + n[1], v.z + n[2]))) continue;
+      faceCount++;
+      for (const index of order) {
+        const p = face.v[index];
+        positions.push(v.x + p[0], v.y + p[1], v.z + p[2]);
+        normals.push(n[0], n[1], n[2]);
+        colors.push(v.c[0], v.c[1], v.c[2]);
+        flags.push(v.emit, v.water);
+      }
+    }
+  }
+  document.getElementById('voxel-count').textContent = voxels.size.toLocaleString();
+  document.getElementById('face-count').textContent = faceCount.toLocaleString();
+
+  function compile(type, source) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, source);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) || 'Shader compilation failed');
+    return s;
+  }
+  function makeProgram(vsSource, fsSource) {
+    const p = gl.createProgram();
+    gl.attachShader(p, compile(gl.VERTEX_SHADER, vsSource));
+    gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fsSource));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) || 'Shader link failed');
+    return p;
+  }
+  function buffer(data) {
+    const b = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+    return b;
+  }
+  function attribute(program, name, b, size) {
+    const location = gl.getAttribLocation(program, name);
+    gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    gl.enableVertexAttribArray(location);
+    gl.vertexAttribPointer(location, size, gl.FLOAT, false, 0, 0);
+  }
+  function uniform(program, name) { return gl.getUniformLocation(program, name); }
+
+  const skyProgram = makeProgram(`
+    attribute vec2 aPosition;
+    varying vec2 vUv;
+    void main() {
+      vUv = aPosition * .5 + .5;
+      gl_Position = vec4(aPosition, 0., 1.);
+    }
+  `, `
+    precision mediump float;
+    varying vec2 vUv;
+    void main() {
+      vec2 uv = vUv;
+      vec3 top = vec3(.12, .31, .36);
+      vec3 middle = vec3(.48, .72, .65);
+      vec3 horizon = vec3(.95, .82, .57);
+      vec3 col = mix(horizon, middle, smoothstep(0., .55, uv.y));
+      col = mix(col, top, smoothstep(.45, 1., uv.y));
+      float sun = exp(-length((uv - vec2(.78, .73)) * vec2(1., 1.4)) * 7.);
+      col += vec3(1., .65, .25) * sun * .28;
+      float cloud = sin(uv.x * 18. + sin(uv.y * 9.)) * sin(uv.y * 23. + uv.x * 4.);
+      cloud = smoothstep(.72, .98, cloud) * smoothstep(.25, .75, uv.y) * (1. - smoothstep(.75, 1., uv.y));
+      col = mix(col, vec3(.88, .94, .82), cloud * .16);
+      gl_FragColor = vec4(col, 1.);
+    }
+  `);
+  const skyBuffer = buffer([-1, -1, 3, -1, -1, 3]);
+  const skyPosition = gl.getAttribLocation(skyProgram, 'aPosition');
+
+  const cubeProgram = makeProgram(`
+    attribute vec3 aPosition;
+    attribute vec3 aNormal;
+    attribute vec3 aColor;
+    attribute vec2 aFlags;
+    uniform mat4 uViewProj;
+    varying vec3 vNormal;
+    varying vec3 vColor;
+    varying vec3 vWorld;
+    varying vec2 vFlags;
+    void main() {
+      vNormal = aNormal;
+      vColor = aColor;
+      vWorld = aPosition;
+      vFlags = aFlags;
+      gl_Position = uViewProj * vec4(aPosition, 1.);
+    }
+  `, `
+    precision mediump float;
+    uniform float uTime;
+    uniform vec3 uCamera;
+    varying vec3 vNormal;
+    varying vec3 vColor;
+    varying vec3 vWorld;
+    varying vec2 vFlags;
+    void main() {
+      vec3 normal = normalize(vNormal);
+      float diffuse = max(dot(normal, normalize(vec3(-.45, .85, .35))), 0.);
+      float hemisphere = .5 + .5 * normal.y;
+      float light = .38 + .42 * diffuse + .20 * hemisphere;
+      vec3 col = vColor * light;
+      if (vFlags.x > .5) {
+        float pulse = .88 + .12 * sin(uTime * 5. + vWorld.x * 2. + vWorld.z * 3.);
+        if (vFlags.x > 1.5) pulse = .78 + .22 * sin(uTime * 10. + vWorld.y * 4. + vWorld.x * 3.);
+        col = mix(vColor, vec3(1.), .18) * pulse * 1.25;
+      }
+      if (vFlags.y > .5) {
+        float wave = sin(vWorld.x * 1.8 + uTime * 2.2) + sin(vWorld.z * 2.1 - uTime * 1.7) + sin((vWorld.x + vWorld.z) * 3. + uTime * 3.);
+        col += vec3(.02, .12, .10) * (wave * .5 + .5);
+        col = mix(col, vec3(.25, .85, .75), .12 + .08 * sin(vWorld.x + vWorld.z + uTime * 2.));
+      }
+      float fog = smoothstep(32., 85., distance(uCamera, vWorld));
+      col = mix(col, vec3(.62, .76, .65), fog * .45);
+      gl_FragColor = vec4(pow(max(col, 0.), vec3(.9)), 1.);
+    }
+  `);
+  const cubeBuffers = {
+    position: buffer(positions), normal: buffer(normals), color: buffer(colors), flags: buffer(flags)
+  };
+  const cubeViewProj = uniform(cubeProgram, 'uViewProj');
+  const cubeTime = uniform(cubeProgram, 'uTime');
+  const cubeCamera = uniform(cubeProgram, 'uCamera');
+
+  const glowProgram = makeProgram(`
+    attribute vec3 aPosition;
+    attribute vec3 aColor;
+    attribute float aSize;
+    attribute float aPhase;
+    attribute float aMotion;
+    uniform mat4 uViewProj;
+    uniform float uTime;
+    uniform float uPixelRatio;
+    varying vec3 vColor;
+    varying float vAlpha;
+    void main() {
+      vec3 p = aPosition;
+      if (aMotion > .5 && aMotion < 1.5) {
+        p += vec3(sin(uTime * .7 + aPhase) * 1.2, sin(uTime * 1.1 + aPhase * 2.) * .7, cos(uTime * .6 + aPhase) * 1.2);
+      }
+      if (aMotion > 1.5) p.y -= mod(uTime * 3. + aPhase * 4., 4.);
+      vec4 clip = uViewProj * vec4(p, 1.);
+      gl_Position = clip;
+      gl_PointSize = clamp(aSize * uPixelRatio * (18. / max(clip.w, 1.)), 1., 80.);
+      vColor = aColor;
+      vAlpha = .65 + .35 * sin(uTime * 3. + aPhase);
+    }
+  `, `
+    precision mediump float;
+    varying vec3 vColor;
+    varying float vAlpha;
+    void main() {
+      float d = length(gl_PointCoord - vec2(.5));
+      float a = smoothstep(.5, .05, d) * vAlpha;
+      gl_FragColor = vec4(vColor, a * .65);
+    }
+  `);
+  const glowData = { position: [], color: [], size: [], phase: [], motion: [] };
+  for (const p of glowPoints) {
+    glowData.position.push(...p.p);
+    glowData.color.push(...p.c);
+    glowData.size.push(p.size);
+    glowData.phase.push(p.phase);
+    glowData.motion.push(p.motion);
+  }
+  const glowBuffers = {
+    position: buffer(glowData.position), color: buffer(glowData.color), size: buffer(glowData.size),
+    phase: buffer(glowData.phase), motion: buffer(glowData.motion)
+  };
+  const glowViewProj = uniform(glowProgram, 'uViewProj');
+  const glowTime = uniform(glowProgram, 'uTime');
+  const glowPixelRatio = uniform(glowProgram, 'uPixelRatio');
+
+  function perspective(fov, aspect, near, far) {
+    const f = 1 / Math.tan(fov / 2), nf = 1 / (near - far);
+    return [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0];
+  }
+  function subtract(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+  function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+  function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+  function normalize(a) { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }
+  function lookAt(eye, target, up) {
+    const z = normalize(subtract(eye, target));
+    const x = normalize(cross(up, z));
+    const y = cross(z, x);
+    return [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, eye), -dot(y, eye), -dot(z, eye), 1];
+  }
+  function multiply(a, b) {
+    const out = new Array(16).fill(0);
+    for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) out[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k];
+    return out;
+  }
+
+  let azimuth = -.72, elevation = .48, distance = 48;
+  let target = [0, 5, 0];
+  let autoOrbit = true, dragging = false, lastPointer = null, panMode = false;
+  let pixelRatio = 1;
+  function resize() {
+    pixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
+    const w = Math.max(1, Math.floor(innerWidth * pixelRatio));
+    const h = Math.max(1, Math.floor(innerHeight * pixelRatio));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    gl.viewport(0, 0, w, h);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  canvas.addEventListener('pointerdown', (event) => {
+    dragging = true;
+    panMode = event.button === 2 || event.shiftKey;
+    lastPointer = [event.clientX, event.clientY];
+    canvas.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  canvas.addEventListener('pointermove', (event) => {
+    if (!dragging || !lastPointer) return;
+    const dx = event.clientX - lastPointer[0], dy = event.clientY - lastPointer[1];
+    lastPointer = [event.clientX, event.clientY];
+    if (panMode) {
+      const scale = distance * .0018;
+      target[0] -= (dx * Math.cos(azimuth) + dy * Math.sin(azimuth)) * scale;
+      target[2] += (dx * Math.sin(azimuth) - dy * Math.cos(azimuth)) * scale;
+      target[1] = clamp(target[1] + dy * scale, -2, 16);
+    } else {
+      azimuth -= dx * .006;
+      elevation = clamp(elevation + dy * .005, .12, 1.25);
+    }
+  });
+  function endDrag(event) {
+    dragging = false; lastPointer = null;
+    if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+  }
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
+  canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+  canvas.addEventListener('wheel', (event) => {
+    distance = clamp(distance + event.deltaY * .035, 28, 76);
+    event.preventDefault();
+  }, { passive: false });
+
+  const orbitButton = document.getElementById('orbit');
+  function toggleOrbit() {
+    autoOrbit = !autoOrbit;
+    orbitButton.textContent = autoOrbit ? 'Pause orbit' : 'Resume orbit';
+    orbitButton.setAttribute('aria-pressed', String(autoOrbit));
+  }
+  orbitButton.addEventListener('click', toggleOrbit);
+  document.getElementById('reset').addEventListener('click', () => {
+    azimuth = -.72; elevation = .48; distance = 48; target = [0, 5, 0];
+  });
+  document.getElementById('clean').addEventListener('click', () => document.body.classList.add('clean'));
+  window.addEventListener('keydown', (event) => {
+    if (event.key.toLowerCase() === 'h') document.body.classList.toggle('clean');
+    if (event.key.toLowerCase() === 'r') { azimuth = -.72; elevation = .48; distance = 48; target = [0, 5, 0]; }
+    if (event.code === 'Space') { event.preventDefault(); toggleOrbit(); }
+  });
+
+  gl.disable(gl.CULL_FACE);
+  gl.depthFunc(gl.LEQUAL);
+  let previous = performance.now();
+  function frame(now) {
+    const dt = Math.min((now - previous) / 1000, .05);
+    previous = now;
+    if (autoOrbit && !dragging) azimuth += dt * .025;
+    const time = now / 1000;
+    const ce = Math.cos(elevation);
+    const eye = [target[0] + Math.sin(azimuth) * distance * ce, target[1] + Math.sin(elevation) * distance, target[2] + Math.cos(azimuth) * distance * ce];
+    const projection = perspective(38 * Math.PI / 180, canvas.width / canvas.height, .1, 180);
+    const view = lookAt(eye, target, [0, 1, 0]);
+    const viewProjection = multiply(projection, view);
+
+    gl.depthMask(true);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.useProgram(skyProgram);
+    attribute(skyProgram, 'aPosition', skyBuffer, 2);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    gl.depthMask(true);
+    gl.enable(gl.DEPTH_TEST);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.useProgram(cubeProgram);
+    attribute(cubeProgram, 'aPosition', cubeBuffers.position, 3);
+    attribute(cubeProgram, 'aNormal', cubeBuffers.normal, 3);
+    attribute(cubeProgram, 'aColor', cubeBuffers.color, 3);
+    attribute(cubeProgram, 'aFlags', cubeBuffers.flags, 2);
+    gl.uniformMatrix4fv(cubeViewProj, false, viewProjection);
+    gl.uniform1f(cubeTime, time);
+    gl.uniform3fv(cubeCamera, eye);
+    gl.drawArrays(gl.TRIANGLES, 0, positions.length / 3);
+
+    gl.useProgram(glowProgram);
+    attribute(glowProgram, 'aPosition', glowBuffers.position, 3);
+    attribute(glowProgram, 'aColor', glowBuffers.color, 3);
+    attribute(glowProgram, 'aSize', glowBuffers.size, 1);
+    attribute(glowProgram, 'aPhase', glowBuffers.phase, 1);
+    attribute(glowProgram, 'aMotion', glowBuffers.motion, 1);
+    gl.uniformMatrix4fv(glowViewProj, false, viewProjection);
+    gl.uniform1f(glowTime, time);
+    gl.uniform1f(glowPixelRatio, pixelRatio);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+    gl.depthMask(false);
+    gl.drawArrays(gl.POINTS, 0, glowPoints.length);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

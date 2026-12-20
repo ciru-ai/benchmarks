@@ -1,0 +1,932 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Neon Rain — Cyberpunk Alley</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+    body {
+      background: #050713;
+      color: #d9f7ff;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    #scene {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+      touch-action: none;
+    }
+    #scene:active { cursor: grabbing; }
+    #hud {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      transition: opacity .35s ease;
+      text-shadow: 0 2px 12px rgba(0, 0, 0, .8);
+    }
+    #hud.hidden { opacity: 0; }
+    .topbar {
+      position: absolute;
+      top: 25px;
+      left: 28px;
+      right: 28px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 20px;
+    }
+    .eyebrow {
+      color: #69e9ff;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: .22em;
+      margin-bottom: 7px;
+    }
+    h1 {
+      margin: 0;
+      color: #f3f7ff;
+      font-size: clamp(22px, 3.1vw, 42px);
+      line-height: .95;
+      letter-spacing: -.08em;
+      font-weight: 900;
+    }
+    h1 span { color: #ff5bc8; }
+    .subtitle {
+      margin-top: 10px;
+      color: #8ea8ba;
+      font-size: 10px;
+      letter-spacing: .13em;
+    }
+    .live {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 11px;
+      border: 1px solid rgba(105, 233, 255, .25);
+      background: rgba(6, 12, 26, .45);
+      color: #9cefff;
+      font-size: 9px;
+      letter-spacing: .14em;
+      backdrop-filter: blur(8px);
+    }
+    .live-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #69e9ff;
+      box-shadow: 0 0 12px #69e9ff;
+      animation: pulse 1.8s ease-in-out infinite;
+    }
+    @keyframes pulse { 50% { opacity: .35; } }
+    .bottom-bar {
+      position: absolute;
+      left: 28px;
+      right: 28px;
+      bottom: 23px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 20px;
+      color: #7893a8;
+      font-size: 9px;
+      letter-spacing: .1em;
+    }
+    .stat {
+      color: #d5f8ff;
+      font-size: 11px;
+      letter-spacing: .08em;
+      margin-bottom: 5px;
+    }
+    .stat small { color: #6f8b9e; font-size: 9px; }
+    .controls { text-align: right; line-height: 1.8; }
+    .controls b { color: #b4d9e5; font-weight: 500; }
+    .corner {
+      position: absolute;
+      width: 18px;
+      height: 18px;
+      border-color: rgba(105, 233, 255, .45);
+      border-style: solid;
+    }
+    .corner.tl { top: 17px; left: 17px; border-width: 1px 0 0 1px; }
+    .corner.tr { top: 17px; right: 17px; border-width: 1px 1px 0 0; }
+    .corner.bl { bottom: 17px; left: 17px; border-width: 0 0 1px 1px; }
+    .corner.br { bottom: 17px; right: 17px; border-width: 0 1px 1px 0; }
+    @media (max-width: 600px) {
+      .topbar { top: 20px; left: 20px; right: 20px; }
+      .bottom-bar { left: 20px; right: 20px; bottom: 18px; }
+      .live { display: none; }
+      .controls { font-size: 8px; }
+      .subtitle { font-size: 8px; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene" aria-label="Interactive voxel cyberpunk alley in the rain"></canvas>
+  <div id="hud" aria-hidden="true">
+    <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
+    <div class="topbar">
+      <div>
+        <div class="eyebrow">07 / NIGHT CIRCUIT</div>
+        <h1>NEON <span>RAIN</span></h1>
+        <div class="subtitle">CYBERPUNK ALLEY &nbsp;·&nbsp; NOODLE BAR 24H</div>
+      </div>
+      <div class="live"><i class="live-dot"></i> LIVE SIMULATION</div>
+    </div>
+    <div class="bottom-bar">
+      <div>
+        <div class="stat"><span id="voxel-count">—</span> <small>VOXELS</small></div>
+        <div>SECTOR 07 &nbsp; / &nbsp; RAIN: HEAVY &nbsp; / &nbsp; 02:17 AM</div>
+      </div>
+      <div class="controls">
+        <div><b>DRAG</b> ORBIT &nbsp; <b>SCROLL</b> ZOOM</div>
+        <div><b>H</b> HIDE HUD &nbsp; <b>R</b> RESET VIEW</div>
+      </div>
+    </div>
+  </div>
+  <script>
+  (() => {
+    'use strict';
+
+    const canvas = document.getElementById('scene');
+    const ctx = canvas.getContext('2d');
+    const hud = document.getElementById('hud');
+    const voxelLabel = document.getElementById('voxel-count');
+    const TAU = Math.PI * 2;
+    const NEON = ['#69e9ff', '#ff5bc8', '#ffb45e', '#9b8cff', '#75ffb2'];
+    let W = 960;
+    let H = 540;
+    let DPR = 1;
+    let seed = 0x7f4a7c15;
+    let voxelCount = 0;
+
+    function rnd() {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    }
+    function range(a, b) { return a + (b - a) * rnd(); }
+    function pick(list) { return list[Math.floor(rnd() * list.length)]; }
+    function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+    function add(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
+    function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+    function mul(a, s) { return [a[0] * s, a[1] * s, a[2] * s]; }
+    function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+    function cross(a, b) {
+      return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    }
+    function norm(a) {
+      const l = Math.hypot(a[0], a[1], a[2]) || 1;
+      return [a[0] / l, a[1] / l, a[2] / l];
+    }
+    function averagePoint(points) {
+      const p = [0, 0, 0];
+      for (const v of points) { p[0] += v[0]; p[1] += v[1]; p[2] += v[2]; }
+      return [p[0] / points.length, p[1] / points.length, p[2] / points.length];
+    }
+    function faceNormal(vertices) {
+      return norm(cross(sub(vertices[1], vertices[0]), sub(vertices[2], vertices[0])));
+    }
+
+    const colorCache = new Map();
+    function rgbOf(hex) {
+      if (colorCache.has(hex)) return colorCache.get(hex);
+      const s = String(hex).replace('#', '');
+      const full = s.length === 3 ? s.split('').map(c => c + c).join('') : s;
+      const n = parseInt(full, 16);
+      const c = [((n >> 16) & 255), ((n >> 8) & 255), (n & 255)];
+      colorCache.set(hex, c);
+      return c;
+    }
+    function shade(hex, factor) {
+      if (String(hex)[0] !== '#') return hex;
+      const c = rgbOf(hex);
+      return `rgb(${clamp(Math.round(c[0] * factor), 0, 255)},${clamp(Math.round(c[1] * factor), 0, 255)},${clamp(Math.round(c[2] * factor), 0, 255)})`;
+    }
+    function rgba(hex, alpha) {
+      const c = rgbOf(hex);
+      return `rgba(${c[0]},${c[1]},${c[2]},${alpha})`;
+    }
+
+    const staticFaces = [];
+    const staticLines = [];
+
+    function makeFace(vertices, color, opts = {}) {
+      const face = Object.assign({}, opts, {
+        vertices,
+        color,
+        normal: opts.normal || faceNormal(vertices),
+        center: averagePoint(vertices)
+      });
+      return face;
+    }
+    function boxFaces(x, y, z, w, h, d, color, opts = {}) {
+      const x0 = x - w / 2, x1 = x + w / 2;
+      const y0 = y - h / 2, y1 = y + h / 2;
+      const z0 = z - d / 2, z1 = z + d / 2;
+      const specs = [
+        { n: [0, 0, 1], v: [[x0,y1,z1],[x1,y1,z1],[x1,y0,z1],[x0,y0,z1]] },
+        { n: [0, 0, -1], v: [[x1,y1,z0],[x0,y1,z0],[x0,y0,z0],[x1,y0,z0]] },
+        { n: [1, 0, 0], v: [[x1,y1,z1],[x1,y1,z0],[x1,y0,z0],[x1,y0,z1]] },
+        { n: [-1, 0, 0], v: [[x0,y1,z0],[x0,y1,z1],[x0,y0,z1],[x0,y0,z0]] },
+        { n: [0, 1, 0], v: [[x0,y1,z1],[x1,y1,z1],[x1,y1,z0],[x0,y1,z0]] },
+        { n: [0, -1, 0], v: [[x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1]] }
+      ];
+      return specs.map(s => makeFace(s.v, color, Object.assign({}, opts, { normal: s.n })));
+    }
+    function addBox(x, y, z, w, h, d, color, opts = {}) {
+      voxelCount++;
+      const faces = boxFaces(x, y, z, w, h, d, color, opts);
+      staticFaces.push(...faces);
+      return faces;
+    }
+    function boxInto(target, x, y, z, w, h, d, color, opts = {}) {
+      target.push(...boxFaces(x, y, z, w, h, d, color, opts));
+    }
+    function addStaticFace(vertices, color, opts = {}) {
+      const f = makeFace(vertices, color, opts);
+      staticFaces.push(f);
+      return f;
+    }
+    function frontPanel(cx, cy, z, w, h, color, opts = {}) {
+      return addStaticFace([
+        [cx-w/2,cy+h/2,z], [cx+w/2,cy+h/2,z],
+        [cx+w/2,cy-h/2,z], [cx-w/2,cy-h/2,z]
+      ], color, Object.assign({ normal: [0,0,1], textW: w, textH: h }, opts));
+    }
+    function sidePanel(x, cy, cz, d, h, color, opts = {}) {
+      const dir = opts.normal && opts.normal[0] < 0 ? -1 : 1;
+      const vertices = dir > 0 ? [
+        [x,cy+h/2,cz+d/2], [x,cy+h/2,cz-d/2],
+        [x,cy-h/2,cz-d/2], [x,cy-h/2,cz+d/2]
+      ] : [
+        [x,cy+h/2,cz-d/2], [x,cy+h/2,cz+d/2],
+        [x,cy-h/2,cz+d/2], [x,cy-h/2,cz-d/2]
+      ];
+      return addStaticFace(vertices, color, Object.assign({ normal: [dir,0,0], textW: d, textH: h }, opts));
+    }
+    function groundPanel(cx, cz, w, d, color, opts = {}) {
+      const y = opts.y === undefined ? 0.045 : opts.y;
+      return addStaticFace([
+        [cx-w/2,y,cz+d/2], [cx+w/2,y,cz+d/2],
+        [cx+w/2,y,cz-d/2], [cx-w/2,y,cz-d/2]
+      ], color, Object.assign({ normal: [0,1,0] }, opts));
+    }
+    function addLine(points, color, width = 1, opts = {}) {
+      staticLines.push(Object.assign({ kind: 'line', points, color, width }, opts));
+    }
+
+    function signFront(cx, cy, z, w, h, neon, text, opts = {}) {
+      addBox(cx, cy, z, w, h, .24, '#0b1020');
+      frontPanel(cx, cy, z + .135, w - .14, h - .14, '#11152a', {
+        stroke: neon, glow: 16, glowColor: neon, text,
+        textColor: neon, fontSize: opts.fontSize || h * .42,
+        vertical: !!opts.vertical, flicker: opts.flicker || 0, phase: rnd() * TAU
+      });
+      addBox(cx - w/2 + .12, cy, z + .16, .07, h - .2, .05, neon, { emissive: true, glow: 10 });
+      addBox(cx + w/2 - .12, cy, z + .16, .07, h - .2, .05, neon, { emissive: true, glow: 10 });
+    }
+    function signSide(x, cy, cz, d, h, neon, text, opts = {}) {
+      const dir = opts.dir || 1;
+      addBox(x, cy, cz, .24, h, d, '#0b1020');
+      sidePanel(x + dir * .135, cy, cz, d - .14, h - .14, '#11152a', {
+        normal: [dir,0,0], stroke: neon, glow: 16, glowColor: neon, text,
+        textColor: neon, fontSize: opts.fontSize || h * .3,
+        vertical: !!opts.vertical, flicker: opts.flicker || 0, phase: rnd() * TAU
+      });
+      addBox(x + dir * .16, cy + h/2 - .12, cz, .05, .07, d - .2, neon, { emissive: true, glow: 10 });
+      addBox(x + dir * .16, cy - h/2 + .12, cz, .05, .07, d - .2, neon, { emissive: true, glow: 10 });
+    }
+
+    // The street is a shallow voxel diorama: dark asphalt, raised sidewalks, and neon puddles.
+    addBox(0, -.35, -6, 11.8, .7, 44, '#111b2a');
+    addBox(-5.2, .15, -6, 2.4, .3, 44, '#26303e');
+    addBox(5.2, .15, -6, 2.4, .3, 44, '#26303e');
+    addBox(-4.12, .18, -6, .24, .36, 44, '#3a4352');
+    addBox(4.12, .18, -6, .24, .36, 44, '#3a4352');
+    for (let z = -25; z < 12; z += 4.2) {
+      groundPanel(0, z, .13, 1.8, '#3b4b60', { alpha: .58, stroke: '#1b2a3b' });
+    }
+    const puddles = [
+      [-1.8,7.8,2.8,1.1,'#1c425b'], [2.2,4.2,2.1,.8,'#273d62'],
+      [-2.7,-1.5,3.2,1.3,'#17344f'], [1.4,-7.8,2.5,1.0,'#26445b'],
+      [-1.1,-14.2,3.6,1.2,'#1b3c56'], [2.7,-20.0,2.0,.8,'#273d62'],
+      [.2,10.0,2.4,.7,'#1c425b'], [3.1,8.8,1.4,.6,'#3b3157']
+    ];
+    for (const p of puddles) groundPanel(p[0],p[1],p[2],p[3],p[4],{ alpha: .8, stroke: '#315069' });
+    const reflectionColors = ['#ff5bc8','#69e9ff','#ffb45e','#9b8cff'];
+    for (let i = 0; i < 22; i++) {
+      const x = range(-3.7,3.7), z = range(-24,10);
+      groundPanel(x,z,range(.18,.65),range(2.5,7),pick(reflectionColors),{
+        y: .06, alpha: range(.07,.18), emissive: true, glow: 12, stroke: 'transparent'
+      });
+    }
+    for (let i = 0; i < 7; i++) {
+      groundPanel(range(-3.5,3.5),range(-22,9),range(1.5,3.5),range(2,4),pick(reflectionColors),{
+        y: .055, alpha: .055, emissive: true, glow: 18, stroke: 'transparent'
+      });
+    }
+    // Drain grates and a manhole give the wet street a readable scale.
+    for (const z of [8.5,-3.5,-15.5]) {
+      groundPanel(3.55,z,1.0,.55,'#080e18',{ y: .08, stroke: '#53617a' });
+      for (let j = -2; j <= 2; j++) groundPanel(3.55+j*.17,z,.045,.48,'#34435a',{ y: .09, stroke: 'transparent' });
+    }
+    groundPanel(-1.1,1.5,1.25,1.25,'#101b29',{ y: .08, stroke: '#4a5a70' });
+    groundPanel(-1.1,1.5,.85,.85,'#1d2c3e',{ y: .09, stroke: '#2d4057' });
+
+    const buildings = [];
+    function buildBuilding(side, z, depth, height, width, color, index) {
+      const x = side * 8;
+      const base = .35;
+      const innerX = side < 0 ? x + width/2 : x - width/2;
+      const innerNormal = side < 0 ? [1,0,0] : [-1,0,0];
+      const frontZ = z + depth/2;
+      addBox(x, base + height/2, z, width, height, depth, color);
+      addBox(x, base + .25, z, width + .16, .5, depth + .16, '#111a29');
+      let roofY = base + height;
+      if (index % 3 === 0) {
+        addBox(x + side*.15, roofY + 1, z, width*.72, 2, depth*.72, shade(color,.82));
+        roofY += 2;
+      }
+      // Recessed floor slabs and window grids on the alley-facing wall.
+      for (let y = 2; y < height; y += 3) {
+        addBox(innerX + (side < 0 ? .055 : -.055), base+y, z, .12, .12, depth+.12, '#0c1524');
+        addBox(x, base+y, frontZ+.055, width+.12, .12, .12, '#0c1524');
+      }
+      const cols = Math.max(2, Math.floor(depth / 1.65));
+      let row = 0;
+      for (let y = 2.1; y < height - .8; y += 2.35, row++) {
+        for (let col = 0; col < cols; col++) {
+          const zz = z - depth/2 + 1 + col * (depth - 2) / Math.max(1, cols - 1);
+          const lit = rnd() < .37;
+          const c = lit ? pick(NEON) : '#14263b';
+          sidePanel(innerX + (side < 0 ? .035 : -.035), base+y, zz, 1.02, .84, c, {
+            normal: innerNormal, emissive: lit, glow: lit ? 7 : 0,
+            stroke: lit ? rgba(c,.7) : '#091321', alpha: lit ? .92 : 1
+          });
+        }
+        const frontCols = Math.max(2, Math.floor(width / 1.35));
+        for (let col = 0; col < frontCols; col++) {
+          const xx = x - width/2 + .9 + col * (width - 1.8) / Math.max(1, frontCols - 1);
+          const lit = rnd() < .31;
+          const c = lit ? pick(NEON) : '#14263b';
+          frontPanel(xx, base+y, frontZ+.035, .84, .84, c, {
+            emissive: lit, glow: lit ? 7 : 0,
+            stroke: lit ? rgba(c,.65) : '#091321', alpha: lit ? .9 : 1
+          });
+        }
+      }
+      // Vertical neon corner tubes and exposed pipes.
+      if (index % 2 === 0) {
+        const tubeColor = index % 4 === 0 ? '#ff5bc8' : '#69e9ff';
+        addBox(innerX + (side < 0 ? .09 : -.09), base+height/2, frontZ-.18, .09, height-.8, .09, tubeColor, { emissive: true, glow: 15 });
+      }
+      const pipeX = innerX + (side < 0 ? .11 : -.11);
+      addBox(pipeX, base+height*.43, z-depth*.28, .13, height*.72, .13, '#101a28');
+      for (let y = 2; y < height; y += 4.5) {
+        addBox(pipeX, base+y, z-depth*.28, .2, .13, .2, '#536071');
+      }
+      // Rooftop plant, antennas, and red aircraft warning lights.
+      addBox(x, roofY+.3, z, width*.82, .6, depth*.82, '#101827');
+      if (index % 2 === 0) {
+        addBox(x+side*.6, roofY+1.25, z-depth*.15, 1.1, 1.3, 1.0, '#26364a');
+        addBox(x-side*.7, roofY+1.0, z+depth*.18, .8, .8, .8, '#1b2b3d');
+      }
+      const antennaX = x + side*width*.22;
+      addLine([[antennaX,roofY+.6,z],[antennaX,roofY+3.4,z]], '#536177', 1.1);
+      addBox(antennaX, roofY+3.4, z, .16, .16, .16, '#ff5b78', { emissive: true, glow: 16, flicker: 1, phase: index });
+      buildings.push({ side, x, z, depth, height, width, innerX, frontZ, roofY, index });
+    }
+
+    const leftSpecs = [
+      [6.5,7,13,4.4,'#252440'], [-1,7,18,4.8,'#1c2d42'],
+      [-8,7,12,4.2,'#32233e'], [-15,7,17,5,'#182c3c'], [-22,6,21,4.6,'#2b2342']
+    ];
+    const rightSpecs = [
+      [7,7,16,4.5,'#1d3143'], [0,7,12,4.2,'#34233d'],
+      [-7,7,19,4.8,'#18283e'], [-14,7,14,4.4,'#2b2940'], [-21,6,18,4.7,'#17323b']
+    ];
+    leftSpecs.forEach((s,i) => buildBuilding(-1,s[0],s[1],s[2],s[3],s[4],i));
+    rightSpecs.forEach((s,i) => buildBuilding(1,s[0],s[1],s[2],s[3],s[4],i+5));
+
+    // Distant towers make the alley feel like a slice of a much larger city.
+    for (let i = 0; i < 13; i++) {
+      const x = range(-18,18), z = range(-37,-29);
+      const w = range(2.2,4.8), h = range(10,26), d = range(2.5,5);
+      addBox(x,h/2,z,w,h,d,pick(['#101a2c','#151b31','#1b2037']));
+      for (let y = 3; y < h-1; y += 3.2) {
+        if (rnd() < .55) frontPanel(x+range(-w*.3,w*.3),y,z+d/2+.03,.35,.42,pick(NEON),{
+          emissive: true, glow: 5, alpha: .55, stroke: 'transparent'
+        });
+      }
+    }
+    addBox(1,12,-31,5.2,24,4.2,'#131c31');
+    addLine([[1,24,-31],[1,30,-31]], '#4b5d78', 1.3);
+    addBox(1,30,-31,.22,.22,.22,'#ff5b78',{ emissive: true, glow: 18, flicker: 1 });
+    signFront(1,18,-28.82,4.3,1.8,'#69e9ff','NEO//TOKYO',{ fontSize: .52, flicker: 1 });
+
+    // Fire escapes, platforms, rails, and zig-zag stairs on the left wall.
+    for (const b of buildings.filter(b => b.side < 0)) {
+      const x = b.innerX + .48;
+      for (let y = 4.2; y < b.height-1; y += 5.2) {
+        addBox(x,y,b.z,1.0,.16,b.depth*.72,'#111a28');
+        addLine([[x+.45,y+.55,b.z-b.depth*.34],[x+.45,y+.55,b.z+b.depth*.34]], '#53647a', 1.1);
+        addLine([[x+.45,y+.55,b.z-b.depth*.34],[x+.45,y+.05,b.z-b.depth*.34]], '#53647a', 1);
+        addLine([[x+.45,y+.55,b.z+b.depth*.34],[x+.45,y+.05,b.z+b.depth*.34]], '#53647a', 1);
+        for (let k = -2; k <= 2; k++) {
+          addLine([[x+.45,y+.05,b.z+k*b.depth*.13],[x+.45,y+.55,b.z+k*b.depth*.13]], '#53647a', .8);
+        }
+        if (y+2.4 < b.height) {
+          addLine([[x+.1,y+.1,b.z-b.depth*.25],[x+.1,y+2.4,b.z+b.depth*.25]], '#26364a', 2);
+          for (let s = 0; s < 7; s++) {
+            const t = s/6;
+            addBox(x+.1,y+.1+t*2.3,b.z-b.depth*.25+t*b.depth*.5,.75,.09,.18,'#35465a');
+          }
+        }
+      }
+    }
+
+    // The street-side noodle shop: warm light against the cold neon canyon.
+    sidePanel(-5.68,2.05,6.4,4.65,2.55,'#6b3530',{ emissive: true, glow: 10, stroke: '#ffb45e' });
+    for (const zz of [4.15,5.3,6.4,7.5,8.65]) {
+      addBox(-5.51,2.05,zz,.13,2.7,.1,'#171522');
+    }
+    addBox(-5.51,2.05,6.4,.13,.12,4.65,'#171522');
+    addBox(-4.95,1.05,6.4,.78,1.05,4.2,'#3b2930');
+    addBox(-4.95,1.62,6.4,.9,.14,4.35,'#b66b4c');
+    for (let i = 0; i < 8; i++) {
+      const zz = 4.35 + i*.55;
+      addBox(-4.65,3.55,zz,1.9,.18,.52,i%2 ? '#e8a24f' : '#9e3f4d');
+    }
+    signSide(-5.55,4.55,6.4,4.7,.95,'#ffb45e','RAMEN',{ dir: 1, fontSize: .55 });
+    signSide(-5.58,8.3,-1.5,1.75,5.3,'#ff5bc8','NOODLE',{ dir: 1, vertical: true, fontSize: .68, flicker: 1 });
+    signSide(-5.58,5.0,-8.0,1.5,3.4,'#69e9ff','OPEN',{ dir: 1, vertical: true, fontSize: .58 });
+    signFront(-8,4.25,10.14,4.8,1.25,'#ffb45e','NOODLE BAR',{ fontSize: .55 });
+    frontPanel(-8,2.0,10.04,3.65,2.45,'#5b2d32',{ emissive: true, glow: 9, stroke: '#ffb45e' });
+    frontPanel(-8,2.0,10.09,1.1,2.15,'#171a29',{ stroke: '#b66b4c' });
+    frontPanel(-9.05,2.15,10.09,1.25,1.25,'#ffb45e',{ emissive: true, glow: 10, stroke: '#6b3530' });
+    for (const zz of [4.8,6.2,7.6]) {
+      addBox(-3.85,.48,zz,.17,.9,.17,'#293040');
+      addBox(-3.85,1.0,zz,.65,.18,.65,'#b44c54');
+    }
+    for (const zz of [4.5,8.35]) {
+      addLine([[-4.15,3.55,zz],[-4.15,3.05,zz]], '#3b2c35', 1);
+      addBox(-4.15,2.95,zz,.34,.42,.34,'#ffb45e',{ emissive: true, glow: 18 });
+    }
+    // Tiny voxel residents and a cook behind the counter.
+    function person(x,y,z,body,head,s = 1) {
+      addBox(x,y+.65*s,z,.5*s,.8*s,.36*s,body);
+      addBox(x,y+1.25*s,z,.38*s,.38*s,.38*s,head);
+      addBox(x-.34*s,y+.65*s,z,.14*s,.65*s,.2*s,body);
+      addBox(x+.34*s,y+.65*s,z,.14*s,.65*s,.2*s,body);
+      addBox(x-.14*s,y+.12*s,z,.15*s,.5*s,.2*s,'#17202e');
+      addBox(x+.14*s,y+.12*s,z,.15*s,.5*s,.2*s,'#17202e');
+    }
+    person(-5.05,1.65,5.8,'#d9d2c2','#c58d72',.9);
+    addBox(-5.05,2.93,5.8,.55,.18,.5,'#e8e0d1');
+    person(-3.95,.35,7.9,'#385579','#d09a7c',.85);
+    person(4.9,.35,-5.4,'#633b67','#c58d72',.9);
+
+    // Vending machines, crates, lamps, bollards, and other street furniture.
+    function vending(x,z,color,label) {
+      addBox(x,1.65,z,1.25,3,1.1,'#1b2433');
+      frontPanel(x,1.95,z+.58,1.0,1.65,'#10273a',{ emissive: true, glow: 10, stroke: color, text: label, textColor: color, fontSize: .25 });
+      for (let row = 0; row < 3; row++) for (let col = 0; col < 3; col++) {
+        frontPanel(x-.3+col*.3,2.35-row*.38,z+.60,.18,.2,pick(NEON),{ emissive: true, glow: 5, stroke: 'transparent' });
+      }
+      addBox(x,.15,z,1.4,.3,1.3,'#0c1220');
+    }
+    vending(4.85,5.5,'#69e9ff','SODA');
+    vending(4.85,-3.2,'#ff5bc8','24H');
+    for (const z of [8,-5,-18]) {
+      addBox(-4.65,.65,z,.65,1.3,.65,'#1a2939');
+      addBox(-4.65,1.35,z,.75,.12,.75,'#43536a');
+      addBox(4.65,.65,z+1.2,.65,1.3,.65,'#1a2939');
+    }
+    for (const z of [9,-9,-19]) {
+      addBox(4.45,2.0,z,.16,4.0,.16,'#26374a');
+      addBox(4.45,4.0,z,.65,.22,.45,'#69e9ff',{ emissive: true, glow: 18 });
+      groundPanel(3.7,z,3.2,3.5,'#69e9ff',{ y: .07, alpha: .055, emissive: true, glow: 18, stroke: 'transparent' });
+    }
+    for (let z = -23; z < 11; z += 3.4) {
+      for (const x of [-4.45,4.45]) {
+        addBox(x,.55,z,.18,1.1,.18,'#334258');
+        addBox(x,1.12,z,.22,.12,.22,'#ffb45e',{ emissive: true, glow: 8 });
+      }
+    }
+    for (const p of [[4.4,1.2],[4.4,2.0],[-4.5,-11.5],[-4.5,-12.4]]) {
+      addBox(p[0],.65,p[1],.8,.65,.8,'#4a3540');
+      addBox(p[0],1.02,p[1],.85,.12,.85,'#80505a');
+    }
+
+    // Large signs punctuate the vertical composition.
+    signFront(8,11.2,10.64,3.5,2.0,'#69e9ff','NEON',{ fontSize: .72, flicker: 1 });
+    signFront(8,7.0,3.64,3.0,1.25,'#ff5bc8','24 / 7',{ fontSize: .48 });
+    signSide(5.58,9.0,-7.0,1.8,5.0,'#9b8cff','CYBER',{ dir: -1, vertical: true, fontSize: .62 });
+    signFront(-8,14.8,-11.46,3.6,1.5,'#75ffb2','SYNTH',{ fontSize: .55 });
+    signFront(0,13.8,-18.72,5.4,2.1,'#ff5bc8','CYBER CITY',{ fontSize: .62, flicker: 1 });
+    addLine([[-5.7,13.8,-18.7],[-5.7,18,-18.7]], '#34445c', 1.2);
+    addLine([[5.7,13.8,-18.7],[5.7,18,-18.7]], '#34445c', 1.2);
+
+    // Tangled overhead cables, with a few tiny hanging lights.
+    function cable(z,y,sag,color,width = 1.1) {
+      const points = [];
+      for (let i = 0; i <= 24; i++) {
+        const t = i/24;
+        points.push([-5.8+11.6*t,y-sag*Math.sin(Math.PI*t),z+Math.sin(t*TAU)*.22]);
+      }
+      addLine(points,color,width,{ glow: color === '#69e9ff' || color === '#ff5bc8' ? 5 : 0, alpha: .9 });
+    }
+    cable(8.7,12.8,1.7,'#080d19',1.5);
+    cable(2.2,11.4,1.2,'#111a2a',1.2);
+    cable(-4.1,13.2,2.0,'#080d19',1.4);
+    cable(-10.5,12.0,1.1,'#69e9ff',.8);
+    cable(-16.4,15.0,1.8,'#080d19',1.4);
+    cable(5.4,10.2,.7,'#ff5bc8',.75);
+    for (const p of [[0,10.8,8.7],[-1.8,11.9,2.2],[2.0,10.4,-4.1],[0,12.8,-16.4]]) {
+      addBox(p[0],p[1],p[2],.26,.36,.26,'#ffb45e',{ emissive: true, glow: 17 });
+      addLine([[p[0],p[1]+.18,p[2]],[p[0],p[1]+1.0,p[2]]], '#151b2a', .8);
+    }
+    for (const b of buildings) {
+      const x = b.innerX + (b.side < 0 ? .12 : -.12);
+      addLine([[x,b.roofY,b.z-b.depth*.4],[x,b.roofY-4,b.z+b.depth*.35],[x,.8,b.z+b.depth*.42]], '#0a101d', .9);
+    }
+
+    // Camera and a small, dependency-free perspective renderer.
+    const camera = { yaw: .48, pitch: .30, distance: 35, target: [0,6.2,-5], fov: 42 };
+    const baseYaw = camera.yaw;
+    let camPos = [0,0,0], forward = [0,0,-1], right = [1,0,0], up = [0,1,0], focal = 700;
+    function updateCamera(t) {
+      if (!dragging && autoOrbit) camera.yaw = baseYaw + Math.sin(t*.11)*.035;
+      const cp = Math.cos(camera.pitch), sp = Math.sin(camera.pitch);
+      camPos = [
+        camera.target[0] + Math.sin(camera.yaw)*cp*camera.distance,
+        camera.target[1] + sp*camera.distance,
+        camera.target[2] + Math.cos(camera.yaw)*cp*camera.distance
+      ];
+      forward = norm(sub(camera.target,camPos));
+      right = norm(cross(forward,[0,1,0]));
+      up = norm(cross(right,forward));
+      focal = H / (2*Math.tan(camera.fov*Math.PI/360));
+    }
+    function project(p) {
+      const rel = sub(p,camPos);
+      const z = dot(rel,forward);
+      if (z < .15) return null;
+      return {
+        x: W/2 + dot(rel,right)/z*focal,
+        y: H*.51 - dot(rel,up)/z*focal,
+        z
+      };
+    }
+
+    function drawBackground(t) {
+      const g = ctx.createLinearGradient(0,0,0,H);
+      g.addColorStop(0,'#070b1d');
+      g.addColorStop(.48,'#101528');
+      g.addColorStop(1,'#080d18');
+      ctx.fillStyle = g;
+      ctx.fillRect(0,0,W,H);
+      const glow = ctx.createRadialGradient(W*.52,H*.34,0,W*.52,H*.34,Math.max(W,H)*.65);
+      glow.addColorStop(0,'rgba(63,44,111,.24)');
+      glow.addColorStop(.5,'rgba(18,49,73,.10)');
+      glow.addColorStop(1,'rgba(4,7,16,0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(0,0,W,H);
+      ctx.save();
+      ctx.globalAlpha = .12;
+      ctx.fillStyle = '#6f8db0';
+      for (let i = 0; i < 7; i++) {
+        const y = H*.12 + i*H*.055 + Math.sin(t*.15+i)*3;
+        ctx.fillRect(0,y,W,1);
+      }
+      ctx.restore();
+    }
+
+    function drawFaceText(item, screen) {
+      if (!item.text) return;
+      const frame = item.textFrame ? item.textFrame.map(project) : screen;
+      if (!frame || frame.some(p => !p)) return;
+      const a = frame[0], b = frame[1], d = frame[3];
+      const tw = item.textW || 1, th = item.textH || 1;
+      const ux = (b.x-a.x)/tw, uy = (b.y-a.y)/tw;
+      const vx = (d.x-a.x)/th, vy = (d.y-a.y)/th;
+      if (Math.abs(ux*vy-uy*vx) < .00001) return;
+      ctx.save();
+      ctx.transform(ux,uy,vx,vy,a.x,a.y);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = item.textColor || '#ffffff';
+      ctx.shadowColor = item.textColor || item.glowColor || '#ffffff';
+      ctx.shadowBlur = item.textGlow || 12;
+      if (item.vertical) {
+        const chars = item.text.split('');
+        const size = Math.min(tw*.72, th/(chars.length*1.12));
+        ctx.font = `900 ${size}px ui-monospace, monospace`;
+        chars.forEach((ch,i) => ctx.fillText(ch,tw/2,th*(i+.5)/chars.length));
+      } else {
+        let size = item.fontSize || th*.42;
+        ctx.font = `900 ${size}px ui-monospace, monospace`;
+        const measured = ctx.measureText(item.text).width;
+        if (measured > tw*.86) {
+          size *= tw*.86/measured;
+          ctx.font = `900 ${size}px ui-monospace, monospace`;
+        }
+        ctx.fillText(item.text,tw/2,th*.52);
+      }
+      ctx.restore();
+    }
+
+    function drawFace(item, screen, t) {
+      let alpha = item.alpha === undefined ? 1 : item.alpha;
+      if (item.flicker) alpha *= .76 + .24*Math.sin(t*17+item.phase);
+      if (alpha <= .005) return;
+      let factor = 1;
+      if (!item.emissive) {
+        if (item.normal[1] > .5) factor = 1.18;
+        else if (item.normal[1] < -.5) factor = .58;
+        else if (item.normal[0] > .5) factor = 1.04;
+        else if (item.normal[0] < -.5) factor = .78;
+        else factor = .88;
+      }
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      if (item.glow) {
+        ctx.shadowColor = item.glowColor || item.color;
+        ctx.shadowBlur = item.glow;
+      }
+      ctx.fillStyle = shade(item.color,factor);
+      ctx.beginPath();
+      ctx.moveTo(screen[0].x,screen[0].y);
+      for (let i = 1; i < screen.length; i++) ctx.lineTo(screen[i].x,screen[i].y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      if (item.stroke) {
+        ctx.strokeStyle = item.stroke;
+        ctx.lineWidth = item.lineWidth || .7;
+        if (item.glow) { ctx.shadowColor = item.glowColor || item.color; ctx.shadowBlur = item.glow*.65; }
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+      }
+      if (item.text) drawFaceText(item,screen);
+      ctx.restore();
+    }
+
+    function drawLineItem(item) {
+      const pts = item.points.map(project);
+      if (pts.some(p => !p)) return;
+      ctx.save();
+      ctx.globalAlpha = item.alpha === undefined ? 1 : item.alpha;
+      ctx.strokeStyle = item.color;
+      ctx.lineWidth = item.width || 1;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      if (item.glow) { ctx.shadowColor = item.color; ctx.shadowBlur = item.glow; }
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x,pts[0].y);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x,pts[i].y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function vehicleInto(faces, lines, cx, cy, cz, s, bodyColor, accent) {
+      boxInto(faces,cx,cy,cz,3.4*s,.65*s,1.5*s,bodyColor);
+      boxInto(faces,cx,cy+.53*s,cz-.05*s,1.65*s,.65*s,1.15*s,'#243249');
+      boxInto(faces,cx,cy+.55*s,cz+.57*s,1.35*s,.42*s,.06*s,'#69e9ff',{ emissive: true, glow: 9 });
+      boxInto(faces,cx,cy+.55*s,cz-.64*s,1.35*s,.38*s,.06*s,'#9b8cff',{ emissive: true, glow: 7 });
+      for (const side of [-1,1]) {
+        boxInto(faces,cx+side*1.12*s,cy,cz+.78*s,.38*s,.22*s,.08*s,'#e9ffff',{ emissive: true, glow: 15 });
+        boxInto(faces,cx+side*.9*s,cy-.38*s,cz-.25*s,.42*s,.18*s,.55*s,accent,{ emissive: true, glow: 16 });
+        boxInto(faces,cx+side*.9*s,cy-.48*s,cz-.25*s,.25*s,.08*s,.38*s,'#d9ffff',{ emissive: true, glow: 12 });
+      }
+      boxInto(faces,cx,cy-.37*s,cz,2.2*s,.08*s,1.0*s,accent,{ emissive: true, glow: 12 });
+      lines.push({ kind:'line', points:[[cx-1.1*s,cy-.45*s,cz-1.2*s],[cx-1.1*s,cy-.45*s,cz-5.5*s]], color:accent, width:2.2, alpha:.28, glow:10 });
+      lines.push({ kind:'line', points:[[cx+1.1*s,cy-.45*s,cz-1.2*s],[cx+1.1*s,cy-.45*s,cz-5.5*s]], color:accent, width:2.2, alpha:.28, glow:10 });
+    }
+
+    const rain = Array.from({ length: 190 }, () => ({
+      x: range(-9,9), y: range(0,22), z: range(-29,14),
+      speed: range(10,18), len: range(.25,.75)
+    }));
+    const steamSources = [
+      [-4.0,.8,5.4,'#d6edf0'], [-3.8,.8,8.0,'#d6edf0'],
+      [4.5,1.0,-3.2,'#b9d9e5'], [-4.6,1.0,-11.5,'#b9d9e5'],
+      [1.8,.2,-18.0,'#b9d9e5']
+    ];
+
+    function drawReflections(t) {
+      const refs = [
+        [-4.7,6.4,'#ffb45e',18,95], [-3.4,2.0,'#ff5bc8',13,80],
+        [4.6,5.5,'#69e9ff',16,90], [3.4,-3.2,'#ff5bc8',12,75],
+        [-2.0,-8.0,'#69e9ff',15,85], [1.5,-15.0,'#9b8cff',13,70],
+        [0,-18.7,'#ff5bc8',18,90], [4.4,-9.0,'#69e9ff',10,65]
+      ];
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      refs.forEach((r,i) => {
+        const p = project([r[0],.07,r[1]]);
+        if (!p) return;
+        const len = r[4] * (H/540);
+        const grad = ctx.createLinearGradient(p.x,p.y,p.x,p.y+len);
+        grad.addColorStop(0,rgba(r[2],.28));
+        grad.addColorStop(.35,rgba(r[2],.12));
+        grad.addColorStop(1,rgba(r[2],0));
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = r[3]*(H/540);
+        ctx.globalAlpha = .55 + Math.sin(t*2+i)*.08;
+        ctx.shadowColor = r[2];
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        ctx.moveTo(p.x,p.y);
+        ctx.lineTo(p.x+Math.sin(t*1.7+i)*4,p.y+len);
+        ctx.stroke();
+      });
+      ctx.restore();
+    }
+
+    function drawSteam(t) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      steamSources.forEach((source,si) => {
+        for (let i = 0; i < 11; i++) {
+          const phase = (t*.19 + i/11 + si*.13) % 1;
+          const p = project([
+            source[0]+Math.sin(t*.7+i*2.1)*.28*phase,
+            source[1]+phase*4.2,
+            source[2]+Math.cos(t*.5+i)*.22*phase
+          ]);
+          if (!p) continue;
+          const radius = (.12+phase*.58)*focal/p.z;
+          ctx.globalAlpha = (1-phase)*.16;
+          ctx.fillStyle = source[3];
+          ctx.beginPath();
+          ctx.arc(p.x,p.y,radius,0,TAU);
+          ctx.fill();
+          ctx.globalAlpha = (1-phase)*.07;
+          ctx.fillRect(p.x-radius*.65,p.y-radius*.65,radius*1.3,radius*1.3);
+        }
+      });
+      ctx.restore();
+    }
+
+    function drawRain(t) {
+      ctx.save();
+      ctx.lineCap = 'round';
+      rain.forEach((drop,i) => {
+        const y = ((drop.y-t*drop.speed)%22+22)%22;
+        const a = project([drop.x,y,drop.z]);
+        const b = project([drop.x+.035,y+drop.len,drop.z+.025]);
+        if (!a || !b) return;
+        ctx.globalAlpha = .12 + (i%5)*.025;
+        ctx.strokeStyle = i%7 === 0 ? '#9defff' : '#7896b5';
+        ctx.lineWidth = i%9 === 0 ? 1.15 : .65;
+        ctx.beginPath();
+        ctx.moveTo(a.x,a.y);
+        ctx.lineTo(b.x,b.y);
+        ctx.stroke();
+      });
+      // Tiny impact rings on the asphalt.
+      for (let i = 0; i < 32; i++) {
+        const phase = (t*1.7+i*.37)%1;
+        const p = project([rangeStatic(i*3.1,-3.5,3.5),.08,rangeStatic(i*7.7,-24,10)]);
+        if (!p) continue;
+        ctx.globalAlpha = (1-phase)*.2;
+        ctx.strokeStyle = '#8ed9e8';
+        ctx.lineWidth = .7;
+        ctx.beginPath();
+        ctx.ellipse(p.x,p.y,2+phase*8,1+phase*3,0,0,TAU);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    function rangeStatic(i,a,b) { return a + ((Math.sin(i*12.9898)*43758.5453)%1+1)%1*(b-a); }
+
+    function drawAtmosphere() {
+      const vignette = ctx.createRadialGradient(W*.5,H*.45,Math.min(W,H)*.15,W*.5,H*.5,Math.max(W,H)*.72);
+      vignette.addColorStop(0,'rgba(2,4,12,0)');
+      vignette.addColorStop(.72,'rgba(2,4,12,.08)');
+      vignette.addColorStop(1,'rgba(2,4,12,.52)');
+      ctx.fillStyle = vignette;
+      ctx.fillRect(0,0,W,H);
+      const mist = ctx.createLinearGradient(0,H*.55,0,H);
+      mist.addColorStop(0,'rgba(20,43,61,0)');
+      mist.addColorStop(1,'rgba(20,43,61,.13)');
+      ctx.fillStyle = mist;
+      ctx.fillRect(0,H*.55,W,H*.45);
+    }
+
+    let dragging = false;
+    let autoOrbit = true;
+    let lastX = 0, lastY = 0;
+    function resize() {
+      W = Math.max(320,window.innerWidth);
+      H = Math.max(240,window.innerHeight);
+      DPR = Math.min(2,window.devicePixelRatio || 1);
+      canvas.width = Math.round(W*DPR);
+      canvas.height = Math.round(H*DPR);
+      canvas.style.width = W+'px';
+      canvas.style.height = H+'px';
+    }
+    function render(t) {
+      ctx.setTransform(DPR,0,0,DPR,0,0);
+      ctx.clearRect(0,0,W,H);
+      updateCamera(t);
+      drawBackground(t);
+      const dynamicFaces = [], dynamicLines = [];
+      const vehicleDefs = [
+        { phase:0,speed:2.0,x:0,y:11.6,s:.82,body:'#26364d',accent:'#69e9ff' },
+        { phase:14,speed:1.55,x:-1.4,y:14.7,s:.72,body:'#3b2949',accent:'#ff5bc8' },
+        { phase:27,speed:1.85,x:1.6,y:12.8,s:.62,body:'#203c45',accent:'#75ffb2' }
+      ];
+      vehicleDefs.forEach((v,i) => {
+        const z = 10-((t*v.speed+v.phase)%44);
+        const x = v.x+Math.sin(t*.65+v.phase)*1.15;
+        const y = v.y+Math.sin(t*1.4+v.phase)*.25;
+        vehicleInto(dynamicFaces,dynamicLines,x,y,z,v.s,v.body,v.accent);
+      });
+      // A small drone bobs between the wires.
+      const droneX = -2+Math.sin(t*.8)*1.4, droneY = 8.7+Math.sin(t*1.7)*.3, droneZ = -10;
+      boxInto(dynamicFaces,droneX,droneY,droneZ,.55,.28,.55,'#26364a');
+      boxInto(dynamicFaces,droneX,droneY-.18,droneZ,.18,.12,.18,'#ff5bc8',{ emissive:true,glow:15 });
+      dynamicLines.push({ kind:'line',points:[[droneX-.4,droneY,droneZ],[droneX+.4,droneY,droneZ]],color:'#69e9ff',width:1,alpha:.7,glow:6 });
+
+      const items = staticFaces.concat(staticLines,dynamicFaces,dynamicLines);
+      const drawList = [];
+      for (const item of items) {
+        if (item.kind === 'line') {
+          const pts = item.points.map(project);
+          if (pts.some(p => !p)) continue;
+          drawList.push({ kind:'line', item, screen:pts, depth:pts.reduce((s,p)=>s+p.z,0)/pts.length });
+          continue;
+        }
+        if (!item.noCull && dot(item.normal,sub(camPos,item.center)) <= .001) continue;
+        const screen = item.vertices.map(project);
+        if (screen.some(p => !p)) continue;
+        drawList.push({ kind:'face', item, screen, depth:screen.reduce((s,p)=>s+p.z,0)/screen.length });
+      }
+      drawList.sort((a,b) => b.depth-a.depth);
+      for (const entry of drawList) {
+        if (entry.kind === 'line') drawLineItem(entry.item);
+        else drawFace(entry.item,entry.screen,t);
+      }
+      drawReflections(t);
+      drawSteam(t);
+      drawRain(t);
+      drawAtmosphere();
+    }
+
+    canvas.addEventListener('pointerdown', e => {
+      dragging = true;
+      autoOrbit = false;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      if (canvas.setPointerCapture) canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener('pointermove', e => {
+      if (!dragging) return;
+      const dx = e.clientX-lastX, dy = e.clientY-lastY;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      camera.yaw -= dx*.005;
+      camera.pitch = clamp(camera.pitch+dy*.004,-.05,1.15);
+    });
+    function endDrag() { dragging = false; }
+    canvas.addEventListener('pointerup',endDrag);
+    canvas.addEventListener('pointercancel',endDrag);
+    canvas.addEventListener('wheel', e => {
+      e.preventDefault();
+      autoOrbit = false;
+      camera.distance = clamp(camera.distance+e.deltaY*.025,22,58);
+    },{ passive:false });
+    window.addEventListener('keydown', e => {
+      if (e.key.toLowerCase() === 'h') hud.classList.toggle('hidden');
+      if (e.key.toLowerCase() === 'r') {
+        camera.yaw = baseYaw;
+        camera.pitch = .30;
+        camera.distance = 35;
+        autoOrbit = true;
+      }
+    });
+    window.addEventListener('resize',resize);
+
+    resize();
+    voxelLabel.textContent = voxelCount.toLocaleString('en-US');
+    let start = performance.now();
+    let lastFrame = -1000;
+    function animate(now) {
+      const t = (now-start)/1000;
+      if (now-lastFrame > 1000/30) {
+        render(t);
+        lastFrame = now;
+      }
+      requestAnimationFrame(animate);
+    }
+    render(0);
+    requestAnimationFrame(animate);
+  })();
+  </script>
+</body>
+</html>

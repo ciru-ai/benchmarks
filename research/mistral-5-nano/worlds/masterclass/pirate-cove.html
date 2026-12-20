@@ -1,0 +1,667 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tropical Pirate Cove · Voxel Diorama</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #071d2c; }
+  body { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+  #scene { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+  #scene:active { cursor: grabbing; }
+  #hud { position: fixed; inset: 0; pointer-events: none; color: #fff4d6; transition: opacity .25s ease; }
+  #hud.hidden { opacity: 0; }
+  .brand { position: absolute; top: 28px; left: 32px; text-shadow: 0 2px 18px rgba(2, 18, 29, .65); }
+  .kicker { color: #ffd477; font-size: 10px; letter-spacing: .28em; font-weight: 700; }
+  h1 { margin: 8px 0 7px; max-width: 520px; font-size: clamp(25px, 4.2vw, 52px); line-height: .94; letter-spacing: -.055em; text-transform: uppercase; }
+  .subtitle { color: #c5eee2; font-size: 11px; letter-spacing: .12em; }
+  .rule { width: 74px; height: 3px; margin-top: 15px; background: linear-gradient(90deg, #ffd477, #e56b55 65%, transparent); }
+  .stats { position: absolute; left: 32px; bottom: 28px; display: flex; gap: 9px; align-items: center; color: #d6f4e9; font-size: 10px; letter-spacing: .08em; }
+  .pill { padding: 7px 10px; border: 1px solid rgba(197, 238, 226, .28); border-radius: 3px; background: rgba(5, 30, 40, .35); backdrop-filter: blur(6px); }
+  .pill strong { color: #ffd477; font-weight: 700; }
+  .controls { position: absolute; right: 28px; bottom: 28px; text-align: right; color: #d6f4e9; font-size: 10px; line-height: 1.8; letter-spacing: .06em; text-shadow: 0 1px 8px #06202d; }
+  .controls b { color: #ffd477; font-weight: 600; }
+  .coordinates { position: absolute; top: 30px; right: 30px; color: rgba(214, 244, 233, .7); font-size: 9px; letter-spacing: .16em; text-align: right; line-height: 1.8; }
+  @media (max-width: 600px) {
+    .brand { top: 20px; left: 20px; }
+    .stats { left: 20px; bottom: 20px; flex-wrap: wrap; max-width: 260px; }
+    .controls { right: 20px; bottom: 20px; font-size: 9px; }
+    .coordinates { display: none; }
+  }
+</style>
+</head>
+<body>
+<canvas id="scene" aria-label="Interactive voxel tropical pirate cove"></canvas>
+<div id="hud">
+  <div class="brand">
+    <div class="kicker">VOXEL DIORAMA · No. 04</div>
+    <h1>Tropical<br>Pirate Cove</h1>
+    <div class="subtitle">A HIDDEN TREASURE IN EVERY WAVE</div>
+    <div class="rule"></div>
+  </div>
+  <div class="coordinates">TROPICAL SEA / 18° 24′ N<br>CAPTAIN’S QUARTERS</div>
+  <div class="stats">
+    <span class="pill"><strong id="voxel-count">—</strong> VOXELS</span>
+    <span class="pill">HAND-BUILT <strong>WORLD</strong></span>
+  </div>
+  <div class="controls">
+    <div><b>DRAG</b> ORBIT &nbsp;·&nbsp; <b>SCROLL</b> ZOOM</div>
+    <div><b>H</b> HIDE UI &nbsp;·&nbsp; <b>R</b> RESET &nbsp;·&nbsp; <b>SPACE</b> AUTO-ORBIT</div>
+  </div>
+</div>
+<script>
+(() => {
+  'use strict';
+
+  const canvas = document.getElementById('scene');
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const hud = document.getElementById('hud');
+  const TAU = Math.PI * 2;
+  const cubes = [];
+  const glows = [];
+  let W = 1, H = 1, DPR = 1;
+  let seed = 0x4f1bbcdc;
+  let yaw = -0.82, pitch = 0.58, zoom = 1;
+  let autoOrbit = true, dragging = false, lastPointer = null, lastTime = 0;
+  const target = [0, 0, 4];
+
+  const PAL = {
+    sand: '#efc87d', sandLight: '#ffdc91', sandDark: '#c99a5c',
+    stone: '#71858a', stoneLight: '#9aabb0', stoneDark: '#465d66',
+    rock: '#53646b', rockDark: '#344b55', rockLight: '#829398',
+    wood: '#8b4f2f', woodLight: '#c17a43', woodDark: '#4c3028',
+    sail: '#f4e4bd', sailShade: '#d5bd91', leaf: '#2c9b62',
+    leafLight: '#66c96b', leafDark: '#17634f', gold: '#f6c453',
+    red: '#c94b4b', redDark: '#7e3540', black: '#17232c',
+    white: '#fff4d6', cyan: '#55e6d4', blue: '#2189a5',
+    water: '#159db0', waterLight: '#45d4c5', waterDark: '#087589'
+  };
+
+  function rnd() {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  }
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function rgb(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  function shade(c, f) {
+    return `rgb(${clamp(Math.round(c[0] * f), 0, 255)},${clamp(Math.round(c[1] * f), 0, 255)},${clamp(Math.round(c[2] * f), 0, 255)})`;
+  }
+
+  // Each entry is a real axis-aligned voxel. The renderer projects its faces in 3D.
+  function add(x, y, z, hex, size = 1, extra = {}) {
+    const c = typeof hex === 'string' ? rgb(hex) : hex;
+    const s = Array.isArray(size) ? size : [size, size, size];
+    const factors = [0.68, 0.86, 0.94, 0.76, 0.55, 1.12];
+    const fc = factors.map(f => shade(c, extra.emissive ? Math.min(1.35, f + .22) : f));
+    cubes.push({ x, y, z, sx: s[0], sy: s[1], sz: s[2], fc, phase: rnd() * TAU, ...extra });
+  }
+  function box(x, y, z, w, h, d, hex, extra = {}) {
+    for (let i = 0; i < w; i++) for (let j = 0; j < h; j++) for (let k = 0; k < d; k++) {
+      add(x + i + .5, y + j + .5, z + k + .5, hex, 1, extra);
+    }
+  }
+  function line(a, b, hex, size = .16, extra = {}) {
+    const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+    const dist = Math.hypot(dx, dy, dz);
+    const steps = Math.max(1, Math.ceil(dist / Math.max(.18, size)));
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      add(a[0] + dx * t, a[1] + dy * t, a[2] + dz * t, hex, size, extra);
+    }
+  }
+  function glow(x, y, z, color = '255,190,80', radius = 2.2) {
+    glows.push({ x, y, z, color, radius });
+  }
+
+  // ---- Island, beach, cliff and the hidden sea cave ----
+  for (let x = -16; x <= 13; x++) {
+    for (let y = -5; y <= 14; y++) {
+      if (x < -15 && y < -2) continue;
+      if (x > 10 && y > 10) continue;
+      if (x > 11 && y < -2) continue;
+      if (x < -14 && y > 12) continue;
+      if ((x + 1) * (x + 1) / 330 + (y - 4) * (y - 4) / 150 > 1.18) continue;
+
+      let h = 1;
+      if (y >= 2) h = 2;
+      if (y >= 5) h = 3 + Math.floor((y - 5) / 3);
+      if (x <= -5 && y >= 2) h = 6 + Math.floor((y - 2) / 4);
+      if (x >= -12 && x <= -1 && y >= 7) h = 8;
+      if (x >= 5 && y <= 2) h = 1;
+
+      for (let z = -1; z < h; z++) {
+        // A tidal channel leads into the cave mouth.
+        if (x >= -11 && x <= -6 && y >= -2 && y <= 2 && z < 1) continue;
+        const caveZone = x >= -11 && x <= -6 && y >= 3 && y <= 7 && z >= 0 && z <= 4;
+        const arch = (x >= -10 && x <= -7 && z <= 2) || (x >= -11 && x <= -6 && z === 0);
+        if (caveZone && ((y <= 5 && arch) || (y > 5 && z < 4))) continue;
+
+        let col;
+        if (z === h - 1) {
+          col = y <= 2 ? (rnd() > .45 ? PAL.sandLight : PAL.sand) :
+            (rnd() > .6 ? PAL.stoneLight : PAL.stone);
+        } else if (z < 0) {
+          col = rnd() > .5 ? PAL.rockDark : PAL.rock;
+        } else if (z < 2 && y <= 3) {
+          col = rnd() > .5 ? PAL.sandDark : PAL.sand;
+        } else {
+          col = rnd() > .72 ? PAL.rockLight : (rnd() > .45 ? PAL.rock : PAL.stoneDark);
+        }
+        add(x + .5, y + .5, z + .5, col, 1, { terrain: true });
+      }
+    }
+  }
+
+  // Dark cave interior, treasure and luminous crystals.
+  box(-11, 7, 0, 6, 1, 4, '#142c38');
+  box(-11, 3, 0, 6, 5, 1, '#263b42');
+  box(-11, 4, 1, 1, 4, 3, '#1b3440');
+  box(-6, 4, 1, 1, 4, 3, '#1b3440');
+  add(-8.5, 5.5, .65, PAL.woodDark, [1.5, 1, .8]);
+  add(-8.5, 5.5, 1.15, PAL.gold, [1.55, 1.05, .18]);
+  add(-8.5, 4.98, 1.25, PAL.gold, [.35, .12, .35], { emissive: true });
+  for (let i = 0; i < 7; i++) {
+    const x = -10.4 + rnd() * 4.5, y = 4.2 + rnd() * 2.2, z = .8 + rnd() * 2.4;
+    add(x, y, z, i % 2 ? PAL.cyan : PAL.blue, [.28 + rnd() * .25, .28, .55 + rnd() * .8], { emissive: true });
+  }
+  glow(-8.5, 4.8, 2, '70,240,220', 2.8);
+  glow(-8.5, 5.1, 1.4, '255,196,80', 1.5);
+
+  // A narrow waterfall on the sunny side of the cliff.
+  for (let z = 0; z < 6; z++) {
+    add(2.5 + Math.sin(z) * .12, 3.2, .7 + z * .72, z % 2 ? PAL.cyan : PAL.waterLight, [.42, .32, .7], { water: true });
+  }
+  add(2.5, 2.8, .35, PAL.cyan, [1.8, 1.3, .18], { water: true });
+
+  // ---- Clifftop fortress ----
+  function tower(cx, cy, base, height) {
+    box(cx - 1, cy - 1, base, 3, 3, height, PAL.stone);
+    box(cx - 1, cy - 1, base + height - 1, 3, 3, 1, PAL.stoneLight);
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+      if ((i + j) % 2 === 0 || i === 1 || j === 1) {
+        add(cx - 1 + i + .5, cy - 1 + j + .5, base + height + .5, PAL.stoneLight);
+      }
+    }
+    for (let z = 2; z < height - 1; z += 2) {
+      add(cx, cy - 1.06, base + z + .5, PAL.black, [.65, .12, 1.05]);
+      add(cx, cy - 1.14, base + z + .5, PAL.gold, [.22, .08, .28], { emissive: true });
+    }
+    line([cx, cy, base + height + 1], [cx, cy, base + height + 4], PAL.woodDark, .16);
+    for (let i = 0; i < 4; i++) add(cx + i * .48, cy, base + height + 3.7 - i * .12, i === 0 ? PAL.white : PAL.black, [.5, .12, .55], { flag: true, ship: false });
+    glow(cx, cy - 1.2, base + 2.5, '255,190,80', 1.3);
+  }
+
+  // Curtain walls with a gate and crenellations.
+  for (let x = -12; x <= -2; x++) {
+    for (let z = 8; z <= 10; z++) {
+      if (x >= -7 && x <= -6 && z <= 9) continue;
+      add(x + .5, 7.5, z + .5, z === 10 ? PAL.stoneLight : PAL.stoneDark);
+    }
+    if (x % 2 === 0) add(x + .5, 7.5, 11.5, PAL.stoneLight);
+  }
+  for (let y = 8; y <= 12; y++) {
+    for (let z = 8; z <= 10; z++) {
+      add(-11.5, y + .5, z + .5, PAL.stoneDark);
+      add(-1.5, y + .5, z + .5, PAL.stoneDark);
+    }
+    if (y % 2 === 0) {
+      add(-11.5, y + .5, 11.5, PAL.stoneLight);
+      add(-1.5, y + .5, 11.5, PAL.stoneLight);
+    }
+  }
+  box(-12, 12, 8, 11, 1, 3, PAL.stoneDark);
+  for (let x = -12; x <= -2; x += 2) add(x + .5, 12.5, 11.5, PAL.stoneLight);
+  // Gate, banners and gold accents.
+  box(-7, 6.94, 8, 2, 2, 2, PAL.black);
+  for (let x = -7; x <= -6; x++) for (let z = 8; z <= 9; z++) add(x + .5, 6.82, z + .5, PAL.woodDark, [.8, .12, .9]);
+  add(-6.5, 6.7, 8.5, PAL.gold, [.18, .12, .18], { emissive: true });
+  for (const x of [-10, -3]) {
+    box(x, 6.82, 9, 1, 1, 2, PAL.red);
+    add(x + .5, 6.7, 10, PAL.gold, [.55, .1, .55]);
+    add(x + .5, 6.62, 10, PAL.black, [.25, .08, .25]);
+  }
+  // Keep and roof.
+  box(-9, 9, 8, 5, 4, 5, PAL.stone);
+  box(-9, 9, 12, 5, 4, 1, PAL.redDark);
+  for (let x = -9; x <= -5; x += 2) for (let y = 9; y <= 12; y += 2) add(x + .5, y + .5, 13.5, PAL.red);
+  for (const x of [-8, -6]) for (const z of [9, 11]) {
+    add(x + .5, 8.88, z + .5, PAL.black, [.75, .12, 1.1]);
+    add(x + .5, 8.78, z + .5, PAL.gold, [.25, .08, .3], { emissive: true });
+  }
+  add(-7, 8.82, 8.5, PAL.woodDark, [1.2, .15, 1.8]);
+  add(-7, 8.7, 8.5, PAL.gold, [.18, .1, .18], { emissive: true });
+  tower(-12, 7, 8, 5);
+  tower(-2, 7, 8, 5);
+  tower(-12, 12, 8, 5);
+  tower(-2, 12, 8, 5);
+  // Fortress chimney and smoke.
+  box(-5, 11, 13, 1, 1, 2, PAL.stoneDark);
+  for (let i = 0; i < 9; i++) add(-4.5, 11.5, 15 + i * .55, i % 2 ? '#a7b4ae' : '#d1d4bd', [.65 + i * .05, .65 + i * .05, .55], { smoke: true, phase: i / 9, alpha: .24 });
+
+  // Stone steps climb from the beach to the fortress.
+  for (let i = 0; i < 12; i++) {
+    const x = -1 + Math.floor(i / 3), y = 3 + i, z = 1 + Math.floor(i / 2);
+    add(x + .5, y + .5, z + .5, i % 2 ? PAL.stoneLight : PAL.stone, [1.4, 1, .65]);
+  }
+
+  // ---- Palm trees and beach life ----
+  function palm(x, y, base, height) {
+    let tx = x, ty = y;
+    for (let i = 0; i < height; i++) {
+      tx = x + Math.round(Math.sin(i * .55) * .45);
+      ty = y + Math.round(Math.cos(i * .38) * .18);
+      add(tx, ty, base + i + .5, i % 2 ? PAL.wood : PAL.woodDark, [.62, .62, 1.05]);
+    }
+    const top = base + height;
+    for (let d = 0; d < 8; d++) {
+      const a = d * TAU / 8 + .2;
+      const dx = Math.cos(a), dy = Math.sin(a);
+      for (let j = 1; j <= 3; j++) {
+        const col = j === 3 ? PAL.leafLight : (d % 2 ? PAL.leaf : PAL.leafDark);
+        add(tx + dx * j * .68, ty + dy * j * .68, top - j * .16 + (j === 3 ? .18 : 0), col, [.72, .72, .48]);
+      }
+    }
+    add(tx, ty, top + .25, PAL.leafLight, [1.1, 1.1, .55]);
+    for (let i = 0; i < 3; i++) add(tx + (i - 1) * .45, ty + .25, top - .35, PAL.woodDark, [.38, .38, .38]);
+  }
+  palm(5, -2, 1, 6);
+  palm(10, 0, 1, 7);
+  palm(-2, -3, 1, 5);
+  palm(12, 3, 2, 6);
+  palm(-14, 1, 6, 5);
+  palm(0, 5, 3, 6);
+
+  // Beach shells, starfish, a striped umbrella and a treasure cache.
+  for (let i = 0; i < 28; i++) {
+    const x = -3 + rnd() * 13, y = -4.5 + rnd() * 5;
+    add(x, y, 1.06, i % 3 ? PAL.sandLight : PAL.white, [.16 + rnd() * .18, .16, .1]);
+  }
+  for (const [x, y] of [[1, -3], [7, -4], [11, 1]]) {
+    for (let i = 0; i < 5; i++) {
+      const a = i * TAU / 5;
+      add(x + Math.cos(a) * .35, y + Math.sin(a) * .35, 1.12, PAL.red, [.28, .28, .12]);
+    }
+  }
+  line([1, -1, 1], [1, -1, 4.5], PAL.woodDark, .18);
+  for (let i = 0; i < 8; i++) {
+    const a = i * TAU / 8;
+    add(1 + Math.cos(a) * 1.1, -1 + Math.sin(a) * 1.1, 4.1, i % 2 ? PAL.red : PAL.sail, [.85, .85, .22]);
+  }
+  add(1, -1, 4.35, PAL.gold, [.35, .35, .35]);
+  // Chest on the sand.
+  add(7.5, -1.5, 1.45, PAL.woodDark, [1.4, 1, .8]);
+  add(7.5, -1.5, 1.95, PAL.woodLight, [1.45, 1.05, .25]);
+  add(7.5, -2.05, 1.55, PAL.gold, [.28, .12, .35], { emissive: true });
+  glow(7.5, -2, 1.8, '255,196,80', 1.2);
+
+  // ---- Wooden docks ----
+  for (let y = -13; y <= -4; y++) {
+    for (let x = 2; x <= 5; x++) {
+      add(x + .5, y + .5, 1.15, (x + y) % 3 ? PAL.woodLight : PAL.wood, [1, .9, .22]);
+    }
+  }
+  for (let y = -13; y <= -4; y += 3) {
+    for (const x of [2, 5]) {
+      add(x + .5, y + .5, .25, PAL.woodDark, [.45, .45, 2.2]);
+      add(x + .5, y + .5, 1.45, PAL.wood, [.62, .62, .25]);
+    }
+  }
+  line([2, -13, 1.5], [5, -13, 1.5], PAL.woodDark, .22);
+  line([2, -4, 1.5], [5, -4, 1.5], PAL.woodDark, .22);
+  // Crates and barrels on the dock.
+  for (const [x, y] of [[3, -5], [4, -11]]) {
+    add(x + .5, y + .5, 1.85, PAL.wood, [1, 1, 1]);
+    add(x + .5, y + .5, 2.4, PAL.woodLight, [1.05, 1.05, .12]);
+    line([x, y, 1.4], [x + 1, y + 1, 2.3], PAL.woodDark, .1);
+  }
+  for (const [x, y] of [[2.5, -8], [4.5, -7]]) {
+    add(x, y, 1.75, PAL.woodDark, [.75, .75, 1.1]);
+    add(x, y, 1.75, PAL.gold, [.82, .82, .16]);
+    add(x, y, 2.35, PAL.woodLight, [.65, .65, .12]);
+  }
+  // Dock lanterns.
+  for (const [x, y] of [[2.5, -12.5], [5.5, -4.5]]) {
+    line([x, y, 1.3], [x, y, 3.2], PAL.woodDark, .14);
+    add(x, y, 3.2, PAL.gold, [.42, .42, .55], { emissive: true });
+    glow(x, y, 3.2, '255,190,80', 2.1);
+  }
+
+  // ---- Pirate galleon ----
+  const SX = 9, SY = -8;
+  const shipExtra = { ship: true };
+  const widths = [1, 2, 3, 3, 3, 3, 3, 3, 3, 2, 2];
+  for (let j = 0; j < widths.length; j++) {
+    const ly = j - 5, y = SY + ly, w = widths[j];
+    for (let x = -w; x <= w; x++) {
+      add(SX + x, y, -.35, PAL.black, [.96, .96, .65], shipExtra);
+      if (Math.abs(x) === w || j === 0 || j === widths.length - 1) {
+        add(SX + x, y, .55, PAL.woodDark, [1, 1, .9], shipExtra);
+        add(SX + x, y, 1.5, PAL.wood, [1, 1, .9], shipExtra);
+        add(SX + x, y, 2.5, j % 2 ? PAL.woodLight : PAL.wood, [1, 1, .85], shipExtra);
+      } else {
+        add(SX + x, y, 2.55, (x + j) % 3 ? PAL.woodLight : PAL.wood, [1, 1, .22], shipExtra);
+      }
+    }
+    // Gold trim and a dark gunport row along both sides.
+    for (const side of [-1, 1]) {
+      add(SX + side * (w + .02), y, 2.55, PAL.gold, [.16, 1, .22], shipExtra);
+      if (j === 2 || j === 4 || j === 6 || j === 8) {
+        add(SX + side * (w + .58), y, 1.5, PAL.black, [.3, .72, .72], shipExtra);
+        add(SX + side * (w + .78), y, 1.5, PAL.gold, [.12, .82, .18], shipExtra);
+      }
+    }
+    if (j % 2 === 0) {
+      for (const side of [-1, 1]) add(SX + side * w, y, 3.35, PAL.woodDark, [.22, .22, 1.1], shipExtra);
+    }
+  }
+  // Raised stern cabin and bow ornament.
+  box(SX - 2, SY + 3, 3, 5, 3, 3, PAL.wood, shipExtra);
+  box(SX - 2, SY + 3, 6, 5, 3, 1, PAL.redDark, shipExtra);
+  for (const x of [SX - 1, SX + 1]) {
+    add(x, SY + 2.94, 4.5, PAL.gold, [.65, .12, .85], { ...shipExtra, emissive: true });
+  }
+  add(SX, SY - 5.6, 3.3, PAL.gold, [.45, .45, 1.4], shipExtra);
+  add(SX, SY - 5.6, 4.1, PAL.red, [.8, .25, .45], shipExtra);
+
+  function sail(mastX, mastY, base, height, width, zBottom) {
+    line([mastX, mastY, base], [mastX, mastY, base + height], PAL.woodDark, .28, shipExtra);
+    line([mastX - width / 2 - .5, mastY, zBottom + height - 1], [mastX + width / 2 + .5, mastY, zBottom + height - 1], PAL.woodDark, .2, shipExtra);
+    for (let ix = 0; ix < width; ix++) for (let iz = 0; iz < height - 1; iz++) {
+      const billow = Math.sin((ix / Math.max(1, width - 1)) * Math.PI) * .32;
+      const col = (ix + iz) % 5 === 0 ? PAL.sailShade : PAL.sail;
+      add(mastX - width / 2 + ix + .5, mastY - .18 - billow, zBottom + iz + .5, col, [.92, .12, .92], shipExtra);
+    }
+    // A tiny pixel skull on the main sail.
+    if (width >= 5) {
+      const cx = mastX, cz = zBottom + 1.5;
+      add(cx, mastY - .38, cz + .35, PAL.black, [.7, .1, .65], shipExtra);
+      add(cx - .22, mastY - .45, cz + .42, PAL.sail, [.16, .08, .18], shipExtra);
+      add(cx + .22, mastY - .45, cz + .42, PAL.sail, [.16, .08, .18], shipExtra);
+      add(cx, mastY - .45, cz - .05, PAL.black, [.18, .08, .3], shipExtra);
+    }
+  }
+  sail(SX, SY, 3, 11, 6, 6);
+  sail(SX, SY - 3, 3, 9, 4, 5);
+  sail(SX, SY + 3, 3, 8, 3, 5);
+  // Rigging and a black pirate flag.
+  line([SX, SY, 13.5], [SX, SY - 5.5, 3.5], PAL.woodDark, .1, shipExtra);
+  line([SX, SY, 13.5], [SX, SY + 5, 3.5], PAL.woodDark, .1, shipExtra);
+  line([SX, SY, 12], [SX - 3, SY, 3.5], PAL.woodDark, .1, shipExtra);
+  line([SX, SY, 12], [SX + 3, SY, 3.5], PAL.woodDark, .1, shipExtra);
+  for (let i = 0; i < 5; i++) add(SX + i * .48, SY, 13.7 - i * .1, i === 0 ? PAL.white : PAL.black, [.52, .12, .62], { ...shipExtra, flag: true });
+  add(SX + .7, SY - .08, 13.55, PAL.white, [.22, .08, .22], shipExtra);
+  add(SX + 1.15, SY - .08, 13.55, PAL.white, [.22, .08, .22], shipExtra);
+  // Ship lanterns and mooring rope.
+  for (const [x, y] of [[SX - 2, SY + 3], [SX + 2, SY + 3], [SX, SY - 5]]) {
+    add(x, y, 5.2, PAL.gold, [.35, .35, .5], { ...shipExtra, emissive: true });
+    glow(x, y, 5.2, '255,190,80', 1.5);
+  }
+  line([5.5, -6, 1.5], [SX - 3, SY + 2, 2.8], PAL.woodDark, .12, shipExtra);
+
+  // Foam and wake around the hull.
+  for (let i = 0; i < 34; i++) {
+    const side = i % 2 ? -1 : 1;
+    const x = SX + side * (3.7 + rnd() * 1.2), y = SY - 5 + rnd() * 10;
+    add(x, y, -1.01, i % 3 ? PAL.waterLight : PAL.white, [.35 + rnd() * .45, .18, .12], { water: true });
+  }
+  for (let i = 0; i < 9; i++) add(SX - 1 + rnd() * 2, SY - 6 - i * .45, -1.01, i % 2 ? PAL.white : PAL.cyan, [.3 + rnd() * .5, .22, .1], { water: true });
+
+  // A little rowboat and its oars.
+  for (let j = 0; j < 5; j++) {
+    const y = -10 + j;
+    for (const x of [-1, 1]) add(x, y, -.65, PAL.woodDark, [.35, 1, .65]);
+    add(0, y, -.85, PAL.woodLight, [1.6, .9, .18]);
+  }
+  line([-1.5, -9, -.3], [1.5, -7, -.3], PAL.wood, .16);
+  line([1.5, -9, -.3], [-1.5, -7, -.3], PAL.wood, .16);
+
+  // ---- Ocean grid, rocks and foreground details ----
+  const waterColors = [PAL.water, PAL.waterDark, PAL.blue, '#1ca8b4', '#25b7b5'];
+  for (let x = -20; x < 20; x++) for (let y = -20; y < 20; y++) {
+    const n = rnd();
+    const col = n > .82 ? PAL.waterLight : waterColors[Math.floor(n * waterColors.length)];
+    add(x + .5, y + .5, -1.25, col, [1.04, 1.04, .22], { water: true });
+  }
+  // Bright little wavelets make the turquoise sea feel alive.
+  for (let i = 0; i < 95; i++) {
+    const x = -19 + rnd() * 38, y = -19 + rnd() * 38;
+    if (x > -16 && x < 13 && y > -5 && y < 14 && rnd() > .25) continue;
+    add(x, y, -1.01, i % 4 ? PAL.waterLight : PAL.white, [.25 + rnd() * .65, .12, .08], { water: true });
+  }
+  function seaRock(x, y, h) {
+    for (let z = 0; z < h; z++) {
+      const w = z === h - 1 ? .7 : 1;
+      add(x + (rnd() - .5) * .3, y + (rnd() - .5) * .3, z - .4, z % 2 ? PAL.rock : PAL.rockDark, [w, w, 1]);
+    }
+    add(x, y, h - .4, PAL.leafDark, [.8, .8, .35]);
+  }
+  seaRock(-17, -10, 3); seaRock(-15, -12, 2); seaRock(16, -11, 4);
+  seaRock(17, -8, 2); seaRock(15, 5, 3); seaRock(-17, 9, 4);
+  // Buoys and a few distant voxels of sea life.
+  for (const [x, y] of [[-5, -13], [14, -3], [-13, -8]]) {
+    add(x, y, -.75, PAL.red, [.45, .45, .7]);
+    add(x, y, -.35, PAL.white, [.48, .48, .16]);
+  }
+
+  document.getElementById('voxel-count').textContent = cubes.length.toLocaleString();
+
+  // ---- Software 3D renderer ----
+  function resize() {
+    W = Math.max(1, window.innerWidth);
+    H = Math.max(1, window.innerHeight);
+    DPR = Math.min(window.devicePixelRatio || 1, 1.5);
+    canvas.width = Math.round(W * DPR);
+    canvas.height = Math.round(H * DPR);
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const FACE_NORMALS = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]];
+  const FACE_VERTS = [
+    [[-1, -1, -1], [-1, -1, 1], [-1, 1, 1], [-1, 1, -1]],
+    [[1, -1, -1], [1, 1, -1], [1, 1, 1], [1, -1, 1]],
+    [[-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1]],
+    [[-1, 1, -1], [-1, 1, 1], [1, 1, 1], [1, 1, -1]],
+    [[-1, -1, -1], [-1, 1, -1], [1, 1, -1], [1, -1, -1]],
+    [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]]
+  ];
+
+  function basis() {
+    const cp = Math.cos(pitch), sp = Math.sin(pitch), cy = Math.cos(yaw), sy = Math.sin(yaw);
+    const f = [-cp * cy, -cp * sy, -sp];
+    const r = [-sy, cy, 0];
+    const u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+    return { f, r, u, toCam: [-f[0], -f[1], -f[2]] };
+  }
+  function animatedPos(c, t) {
+    let x = c.x, y = c.y, z = c.z;
+    if (c.water) z += Math.sin(t * 1.7 + c.phase) * .065;
+    if (c.ship) {
+      z += Math.sin(t * 1.15) * .12;
+      x += Math.sin(t * .55) * .035;
+    }
+    if (c.flag) {
+      x += Math.sin(t * 4 + c.phase) * .13;
+      y += Math.cos(t * 3 + c.phase) * .045;
+    }
+    if (c.smoke) {
+      const p = (t * .22 + c.phase) % 1;
+      z += p * 3.5;
+      x += Math.sin(t * .8 + c.phase * TAU) * p * .7;
+    }
+    return [x, y, z];
+  }
+
+  function drawBackground(t) {
+    const sky = ctx.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, '#082b46');
+    sky.addColorStop(.48, '#287f91');
+    sky.addColorStop(.78, '#e49a78');
+    sky.addColorStop(1, '#f3c28c');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, H);
+
+    const sunX = W * .79, sunY = H * .19, sunR = Math.min(W, H) * .075;
+    const sun = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, sunR * 2.8);
+    sun.addColorStop(0, 'rgba(255,239,174,.9)');
+    sun.addColorStop(.28, 'rgba(255,205,119,.42)');
+    sun.addColorStop(1, 'rgba(255,177,113,0)');
+    ctx.fillStyle = sun;
+    ctx.fillRect(sunX - sunR * 3, sunY - sunR * 3, sunR * 6, sunR * 6);
+    ctx.fillStyle = '#ffe5a0';
+    ctx.fillRect(sunX - sunR * .55, sunY - sunR * .55, sunR * 1.1, sunR * 1.1);
+
+    // Blocky clouds drift almost imperceptibly.
+    function cloud(x, y, s, alpha) {
+      ctx.fillStyle = `rgba(229,244,224,${alpha})`;
+      ctx.fillRect(x, y, s * 2.8, s * .55);
+      ctx.fillRect(x + s * .45, y - s * .45, s * 1.1, s * .55);
+      ctx.fillRect(x + s * 1.5, y - s * .25, s * .75, s * .45);
+      ctx.fillRect(x + s * .2, y + s * .5, s * 3.2, s * .35);
+    }
+    const drift = Math.sin(t * .08) * 12;
+    cloud(W * .08 + drift, H * .19, Math.min(W, H) * .035, .18);
+    cloud(W * .57 - drift, H * .10, Math.min(W, H) * .026, .14);
+    cloud(W * .86 + drift, H * .35, Math.min(W, H) * .022, .12);
+
+    // Distant birds, drawn as simple voxel-like chevrons.
+    ctx.strokeStyle = 'rgba(20, 60, 65, .65)';
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < 5; i++) {
+      const x = W * (.18 + i * .115) + Math.sin(t * .35 + i) * 8;
+      const y = H * (.28 + (i % 2) * .045) + Math.cos(t * .4 + i) * 3;
+      ctx.beginPath(); ctx.moveTo(x - 5, y); ctx.lineTo(x, y - 3); ctx.lineTo(x + 5, y); ctx.stroke();
+    }
+  }
+
+  function render(now) {
+    const t = now * .001;
+    const dt = lastTime ? Math.min(50, now - lastTime) : 16;
+    lastTime = now;
+    if (autoOrbit && !dragging) yaw += dt * .000025;
+    const b = basis();
+    const scale = Math.min(W / 50, H / 34) * zoom;
+    const cx = W * .5, cy = H * .54;
+    function project(p) {
+      const rx = p[0] - target[0], ry = p[1] - target[1], rz = p[2] - target[2];
+      return [
+        cx + (rx * b.r[0] + ry * b.r[1] + rz * b.r[2]) * scale,
+        cy - (rx * b.u[0] + ry * b.u[1] + rz * b.u[2]) * scale,
+        rx * b.f[0] + ry * b.f[1] + rz * b.f[2]
+      ];
+    }
+
+    drawBackground(t);
+    const list = [];
+    for (const c of cubes) {
+      const p = animatedPos(c, t);
+      const center = project(p);
+      if (center[0] < -120 || center[0] > W + 120 || center[1] < -120 || center[1] > H + 120) continue;
+      const faces = [];
+      for (let fi = 0; fi < 6; fi++) {
+        const n = FACE_NORMALS[fi];
+        if (n[0] * b.toCam[0] + n[1] * b.toCam[1] + n[2] * b.toCam[2] <= .001) continue;
+        const verts = FACE_VERTS[fi];
+        const pts = new Array(4);
+        let depth = 0;
+        for (let j = 0; j < 4; j++) {
+          const v = verts[j];
+          const q = project([p[0] + v[0] * c.sx * .5, p[1] + v[1] * c.sy * .5, p[2] + v[2] * c.sz * .5]);
+          pts[j] = q;
+          depth += q[2] * .25;
+        }
+        faces.push({ fi, pts, depth });
+      }
+      if (faces.length) list.push({ c, center, faces, depth: center[2] });
+    }
+    list.sort((a, b2) => b2.depth - a.depth);
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = .45;
+    ctx.strokeStyle = 'rgba(5, 25, 34, .16)';
+    for (const item of list) {
+      const c = item.c;
+      let alpha = c.alpha === undefined ? 1 : c.alpha;
+      if (c.smoke) alpha *= .35 + .65 * (1 - ((t * .22 + c.phase) % 1));
+      ctx.globalAlpha = alpha;
+      item.faces.sort((a, b2) => b2.depth - a.depth);
+      for (const face of item.faces) {
+        const pts = face.pts;
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        ctx.lineTo(pts[1][0], pts[1][1]);
+        ctx.lineTo(pts[2][0], pts[2][1]);
+        ctx.lineTo(pts[3][0], pts[3][1]);
+        ctx.closePath();
+        ctx.fillStyle = c.fc[face.fi];
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // Warm lantern light and cool cave crystals.
+    ctx.globalCompositeOperation = 'screen';
+    for (const g of glows) {
+      const q = project(animatedPos(g, t));
+      if (q[0] < -80 || q[0] > W + 80 || q[1] < -80 || q[1] > H + 80) continue;
+      const radius = g.radius * scale;
+      const grad = ctx.createRadialGradient(q[0], q[1], 0, q[0], q[1], radius);
+      grad.addColorStop(0, `rgba(${g.color},.22)`);
+      grad.addColorStop(.35, `rgba(${g.color},.09)`);
+      grad.addColorStop(1, `rgba(${g.color},0)`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(q[0] - radius, q[1] - radius, radius * 2, radius * 2);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+
+    // A soft vignette keeps the diorama focused without hiding detail.
+    const vignette = ctx.createRadialGradient(W * .5, H * .48, Math.min(W, H) * .2, W * .5, H * .48, Math.max(W, H) * .72);
+    vignette.addColorStop(0, 'rgba(3, 18, 28, 0)');
+    vignette.addColorStop(1, 'rgba(3, 18, 28, .22)');
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, W, H);
+    requestAnimationFrame(render);
+  }
+
+  // ---- Controls ----
+  canvas.addEventListener('pointerdown', e => {
+    dragging = true;
+    lastPointer = [e.clientX, e.clientY];
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener('pointermove', e => {
+    if (!dragging || !lastPointer) return;
+    const dx = e.clientX - lastPointer[0], dy = e.clientY - lastPointer[1];
+    yaw -= dx * .006;
+    pitch = clamp(pitch + dy * .005, .24, 1.22);
+    lastPointer = [e.clientX, e.clientY];
+  });
+  function endDrag(e) {
+    dragging = false;
+    lastPointer = null;
+    if (e.pointerId !== undefined && canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+  }
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
+  canvas.addEventListener('wheel', e => {
+    e.preventDefault();
+    zoom = clamp(zoom * Math.exp(-e.deltaY * .001), .65, 1.8);
+  }, { passive: false });
+  window.addEventListener('keydown', e => {
+    if (e.key === 'h' || e.key === 'H') hud.classList.toggle('hidden');
+    if (e.key === 'r' || e.key === 'R') { yaw = -.82; pitch = .58; zoom = 1; }
+    if (e.code === 'Space') { e.preventDefault(); autoOrbit = !autoOrbit; }
+  });
+
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>
