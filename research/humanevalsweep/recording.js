@@ -1,11 +1,15 @@
+import {recentRate} from './engine.js';
+
 // The five values in each public task record are dispatch, response and verdict
 // times in milliseconds, output tokens, and the original pass/fail verdict.
 export function recordedFrame(record, time) {
   const {snapshot,events} = record;
-  if (time >= snapshot.elapsedMs) return snapshot;
   const original=snapshot.racers[0];
+  const credits=events.filter(e=>e[1]<=time).map(e=>({time:e[1],count:e[3]})).sort((a,b)=>a.time-b.time);
+  if (time >= snapshot.elapsedMs)
+    return {...snapshot,racers:[{...original,tps:recentRate(credits,original.generationMs,original.slots)}]};
   const states=[], feed=[];
-  let active=0,passed=0,failed=0,tokens=0,received=0,recent=0,lastResponse=0;
+  let active=0,passed=0,failed=0,tokens=0,received=0,lastResponse=0;
   for (const [index,[start,response,scored,count,pass]] of events.entries()) {
     let state='q';
     if (time>=start) state='r';
@@ -14,7 +18,6 @@ export function recordedFrame(record, time) {
       received++;
       tokens+=count;
       lastResponse=Math.max(lastResponse,response);
-      if (response>=time-5000) recent+=count;
     }
     if (time>=scored) {
       state=pass?'p':'f';
@@ -27,7 +30,7 @@ export function recordedFrame(record, time) {
   feed.sort((a,b)=>b.elapsedMs-a.elapsedMs);
   const generationMs=received===events.length?lastResponse:time;
   const racer={...original,status:'running',elapsedMs:time,states,active,passed,failed,errors:0,done:passed+failed,tokens,
-    received,metered:received,generationMs,tps:time>0&&received?recent*1000/Math.min(5000,time):null,
+    received,metered:received,generationMs,tps:received?recentRate(credits,generationMs,original.slots):null,
     avgTps:generationMs>0&&received?tokens*1000/generationMs:null};
   return {status:'running',total:snapshot.total,elapsedMs:time,racers:[racer],feed:feed.slice(0,24)};
 }

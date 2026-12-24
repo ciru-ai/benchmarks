@@ -16,6 +16,16 @@ export const PRESETS = {
 const allowedExtra = new Set(['top_p','top_k','min_p','presence_penalty','frequency_penalty',
   'repetition_penalty','chat_template_kwargs','seed','reasoning_effort','stop']);
 
+// Tokens arrive in one lump when a request completes. Average over at least five
+// seconds and one completion per slot, so slow models do not read as bursts and gaps.
+export function recentRate(credits, now, slots) {
+  const boundary = credits.length > slots ? credits[credits.length-slots-1].time : 0;
+  const from = Math.max(0,Math.min(boundary,now-5000));
+  let count = 0;
+  for (let i=credits.length-1; i>=0 && credits[i].time>from; i--) count += credits[i].count;
+  return now > from ? count*1000/(now-from) : null;
+}
+
 export function normalizeRacer(input) {
   const url = new URL(input.baseUrl);
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash)
@@ -173,13 +183,11 @@ export function runRace(inputs, tasks, {grade, request=requestOne, batch, onChan
       const count = s => states.filter(x=>x === s).length;
       const passed = count('p'), failed = count('f'), errors = count('e');
       const generationMs = l.received === tasks.length || l.end !== null ? l.lastResponse : time;
-      const span = Math.min(5000,time);
       const metered = l.metered > 0 && l.metered === l.received;
-      const recent = l.credits.filter(c=>c.time >= time-span).reduce((a,c)=>a+c.count,0);
       return {name:l.cfg.name,model:l.cfg.model,slots:l.cfg.slots,status:l.status,elapsedMs:Math.round(time),
         active:count('r'),passed,failed,errors,done:passed+failed+errors,states,tokens:l.tokens,
         metered:l.metered, received:l.received, generationMs:Math.round(generationMs),
-        tps:metered && span>0 ? recent*1000/span : null,
+        tps:metered ? recentRate(l.credits,generationMs,l.cfg.slots) : null,
         avgTps:metered && generationMs>0 ? l.tokens*1000/generationMs : null, detail:l.detail};
     });
     const status = end === null ? 'running' : lanes.some(l=>l.status==='error') ? 'error' : stopped ? 'stopped' : 'completed';

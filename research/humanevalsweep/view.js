@@ -222,7 +222,7 @@ function arc(radius, start, end) {
 function gauge() {
   const el = node('div','dial');
   const cap = node('span','dial-caption','Token throughput');
-  el.title = 'Output tokens returned by completed requests across all slots over a rolling five-second window. Average throughput uses generation wall time.';
+  el.title = 'Output tokens returned by completed requests across all slots over the last five seconds or the last full round of slots, whichever is longer. Average throughput uses generation wall time.';
   const dial = svg('svg', {viewBox:'0 0 202 133','aria-hidden':'true'});
   dial.append(svg('path',{d:arc(76,-115,115),fill:'none',stroke:'#34393e','stroke-width':6}));
   const fill = svg('path',{d:arc(76,-115,115),fill:'none',stroke:'var(--lane)','stroke-width':6,pathLength:100});
@@ -252,14 +252,41 @@ function gauge() {
   avg.append('Avg ', node('b','','—'), ' tok/s');
   const accessible = node('span','visually-hidden');
   el.append(cap,dial,accessible,avg);
-  let lastScale;
+  let lastScale, goal = 0, shown = 0, position = 0, finalText = '—', frame = 0, lastTime = 0, lastText = 0;
+  const still = matchMedia('(prefers-reduced-motion: reduce)');
+  function place() {
+    fill.setAttribute('stroke-dasharray', (position * 100) + ' 100');
+    needle.setAttribute('transform','rotate(' + (-115 + 230*position) + ' 101 84)');
+  }
+  function settle() {
+    shown = goal;
+    position = Math.min(1,goal/lastScale);
+    place();
+    write(value,finalText);
+  }
+  // Glide to the newest reading on every display frame.
+  function step(now) {
+    const ease = 1 - Math.exp(-Math.min(100,now-lastTime)/220);
+    lastTime = now;
+    const target = Math.min(1,goal/lastScale);
+    shown += (goal-shown)*ease;
+    position += (target-position)*ease;
+    if (Math.abs(target-position) < .0005 && Math.abs(goal-shown) < lastScale*.0005) {
+      frame = 0;
+      return settle();
+    }
+    place();
+    if (now-lastText > 120) {lastText = now;write(value,rate(shown));}
+    frame = requestAnimationFrame(step);
+  }
   return {el, update(tps,mean,digits) {
     const current = Math.max(0, Number(tps) || 0);
     // Keep scale marks legible as aggregate throughput reaches thousands of tokens/s.
     const upper = Math.max(100,current);
     const power = 10 ** Math.floor(Math.log10(upper));
     const multiple = [1,2,4,8,10].find(n => n * power >= upper) || 10;
-    const scale = multiple * power;
+    // The dial only grows during a sweep, so its marks do not flip back and forth.
+    const scale = Number.isFinite(tps) ? Math.max(lastScale || 0,multiple * power) : 100;
     if (scale !== lastScale) {
       labels.forEach((label,i) => {
         const n = scale * i / 4;
@@ -267,11 +294,17 @@ function gauge() {
       });
       lastScale = scale;
     }
-    const fraction = Math.min(1, current / scale);
-    fill.setAttribute('stroke-dasharray', (fraction * 100) + ' 100');
-    needle.setAttribute('transform','rotate(' + (-115 + 230*fraction) + ' 101 84)');
     const displayed = Number.isFinite(tps) && digits !== undefined ? tps.toFixed(digits) : rate(tps);
-    write(value,displayed);
+    goal = current;
+    finalText = displayed;
+    if (!Number.isFinite(tps) || still.matches) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      settle();
+    } else if (!frame) {
+      lastTime = performance.now();
+      frame = requestAnimationFrame(step);
+    }
     write(accessible,Number.isFinite(tps) ? displayed + ' tokens per second.' : 'Throughput unavailable.');
     write(avg.querySelector('b'),rate(mean));
   }};
