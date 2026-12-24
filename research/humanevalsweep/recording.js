@@ -39,7 +39,7 @@ export function attachRecording(record,show) {
   document.getElementById('record-metrics').textContent=config.gpu+' · '+config.wallSeconds.toFixed(3)+' s through grading · '+
     config.genSeconds.toFixed(3)+' s generating · '+config.tokens.toLocaleString('en-US')+' output tokens';
   const method=document.getElementById('record-method');
-  method.textContent='Ciru Blackwell '+config.release+' on SGLang with MTP-3. '+config.peakActive+' concurrent sequences observed. '+
+  method.textContent=config.method ?? 'Ciru Blackwell '+config.release+' on SGLang with MTP-3. '+config.peakActive+' concurrent sequences observed. '+
     'Non-thinking chat, temperature '+config.temperature+', top-p '+config.sampler.top_p+', top-k '+config.sampler.top_k+
     ', presence penalty '+config.sampler.presence_penalty+'. The run used a '+config.context.toLocaleString('en-US')+
     '-token configured context and a '+config.kvTokens.toLocaleString('en-US')+'-token effective KV pool.';

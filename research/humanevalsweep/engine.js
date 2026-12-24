@@ -5,6 +5,14 @@ export const BLACKWELL = {
   extra: {top_p: 0.8, top_k: 20, min_p: 0, presence_penalty: 1.5, repetition_penalty: 1,
     chat_template_kwargs: {enable_thinking: false}}
 };
+export const MISTRAL_FLASH = {
+  name: 'Mistral 5 Flash', model: 'main', slots: 16, mode: 'chat', temperature: 1, maxTokens: 8192,
+  extra: {top_p: 1, min_p: 0.005, reasoning_effort: 'low'}
+};
+export const PRESETS = {
+  blackwell: {label: 'Qwen4 Blackwell', config: BLACKWELL},
+  'mistral-5-flash': {label: 'Mistral 5 Flash', config: MISTRAL_FLASH}
+};
 const allowedExtra = new Set(['top_p','top_k','min_p','presence_penalty','frequency_penalty',
   'repetition_penalty','chat_template_kwargs','seed','reasoning_effort','stop']);
 

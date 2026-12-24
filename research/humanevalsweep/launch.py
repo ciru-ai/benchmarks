@@ -239,7 +239,7 @@ def main():
     parser.add_argument("--upstream", action="append", help="Allow this model API base URL. Repeat for each server racing through this launcher.")
     parser.add_argument("--port", type=int, default=8743, help="Loopback web console port")
     parser.add_argument("--slots", type=int, choices=range(1,165), metavar="1-164")
-    parser.add_argument("--preset", choices=["blackwell"])
+    parser.add_argument("--preset", choices=["blackwell", "mistral-5-flash"])
     parser.add_argument("--site-dir", help="Use local static assets from a benchmark-site checkout")
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()

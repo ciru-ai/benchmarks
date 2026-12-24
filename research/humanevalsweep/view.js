@@ -1,4 +1,4 @@
-import {BLACKWELL} from './engine.js';
+import {PRESETS} from './engine.js';
 const TOTAL = 164;
 const COLORS = ['#ff6866', '#5cd3ff', '#f7bc68', '#9bafff', '#63d8af', '#e99bd2'];
 const STATE = {q:'Queued', r:'Running', g:'Grading', p:'Passed', f:'Failed', e:'Error', s:'Stopped'};
@@ -104,16 +104,19 @@ function addForm(c) {
     updateLegends();
     $('add-racer').focus();
   });
-  const preset = node('button','preset','Use Qwen4 Blackwell settings');
-  preset.type='button';
-  preset.addEventListener('click',()=>{
-    const values={...BLACKWELL,maxTokens:'',extra:JSON.stringify(BLACKWELL.extra)};
-    for (const [key,value] of Object.entries(values)) {
-      const field=box.querySelector('[name="'+key+'"]');
-      if (field) {field.value=value;field.setCustomValidity('');}
-    }
+  const presets = Object.values(PRESETS).map(({label,config}) => {
+    const preset = node('button','preset','Use '+label+' settings');
+    preset.type='button';
+    preset.addEventListener('click',()=>{
+      const values={maxTokens:'',...config,extra:JSON.stringify(config.extra)};
+      for (const [key,value] of Object.entries(values)) {
+        const field=box.querySelector('[name="'+key+'"]');
+        if (field) {field.value=value;field.setCustomValidity('');}
+      }
+    });
+    return preset;
   });
-  box.append(preset,remove);
+  box.append(...presets,remove);
   $('config-list').append(box);
   updateLegends();
   return box;
@@ -463,6 +466,7 @@ function updateFeatured(featured) {
   if (key === featuredKey) return;
   featuredKey = key;
   const links = [];
+  let heading = null;
   for (const entry of featured || []) {
     if (!entry?.url || !entry?.label) continue;
     let url;
@@ -476,9 +480,13 @@ function updateFeatured(featured) {
     a.append(arrow);
     group.append(a);
     if (entry.summary) group.append(node('span','featured-summary',entry.summary));
+    if (entry.group && entry.group !== heading) {
+      heading = entry.group;
+      links.push(node('span','featured-heading',heading));
+    }
     links.push(group);
   }
-  $('featured').replaceChildren(node('span','','Qwen4 Blackwell Edition · RTX 5090'), ...links);
+  $('featured').replaceChildren(...links);
   $('featured').hidden = !links.length;
 }
 export function render(snapshot = {}, options = {}) {

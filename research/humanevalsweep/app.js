@@ -1,5 +1,5 @@
 import {initView,render,notice} from './view.js';
-import {BLACKWELL,normalizeRacer,runRace} from './engine.js';
+import {PRESETS,normalizeRacer,runRace} from './engine.js';
 import {prepareGrader,grade} from './grader.js';
 import {localGateway} from './gateway.js';
 import {publisher,readWatch} from './sharing.js';
@@ -142,7 +142,7 @@ async function loadRecording(id) {
   if (data.events && data.config) {
     const {attachRecording}=await import('./recording.js');
     const repeat=document.getElementById('new-run');
-    repeat.href='./?preset=blackwell&slots='+data.config.clientSlots;
+    repeat.href='./?preset='+(data.config.preset ?? 'blackwell')+'&slots='+data.config.clientSlots;
     repeat.firstChild.textContent='Use these racer settings ';
     attachRecording(data,s=>{displayed=s;draw();});
   }
@@ -178,11 +178,12 @@ async function startWatching() {
     await wait(document.hidden ? 4000 : 1100);
   }
 }
-const useBlackwell=query.get('preset')==='blackwell' || gateway?.preset==='blackwell';
+const presetId=[query.get('preset'),gateway?.preset].find(id=>Object.hasOwn(PRESETS,id ?? ''));
+const preset=presetId ? PRESETS[presetId].config : null;
 const selectedSlots=Number(query.get('slots'));
-const defaults={...(useBlackwell?BLACKWELL:{}),...(gateway?{baseUrl:gateway.upstream}:{}),
+const defaults={...(preset ?? {}),...(gateway?{baseUrl:gateway.upstream}:{}),
   ...(gateway?.slots?{slots:gateway.slots}:{}),
-  ...(useBlackwell && Number.isInteger(selectedSlots) && selectedSlots>=1 && selectedSlots<=164?{slots:selectedSlots}:{})};
+  ...(preset && Number.isInteger(selectedSlots) && selectedSlots>=1 && selectedSlots<=164?{slots:selectedSlots}:{})};
 initView({start,stop,share,exportRun},defaults);
 draw();
 if (watch) void startWatching();
