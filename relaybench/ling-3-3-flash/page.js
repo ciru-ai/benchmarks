@@ -23,8 +23,8 @@ $$('.ball').forEach(o => o.innerHTML = planet(150, o.dataset.show < 30, { n: o.d
 
 // One ship per message the owner had to send.
 $$('.race').forEach(r => {
-  const lane = (k, name, n, min) => `<div class="lane ${k}"><span class="name">${name}</span><span class="fleet" aria-hidden="true">${ship.repeat(n)}</span><span class="stat"><span><b>${n}</b>${n > 1 ? 'messages' : 'message'}</span><span>${min} min of work</span></span></div>`;
-  r.innerHTML = lane('ling', 'Ling 3.3 Flash', 1, r.dataset.lt) + lane('', 'GPT-5', +r.dataset.gpt, r.dataset.gt);
+  const lane = (k, name, n, min) => `<div class="lane ${k}"><span class="name">${name}</span><span class="fleet" aria-hidden="true">${ship.repeat(n)}</span><span class="stat"><span><b>${n}</b>${r.dataset.unit ?? (n > 1 ? 'messages' : 'message')}</span>${min ? `<span>${min} min of work</span>` : ''}</span></div>`;
+  r.innerHTML = lane('ling', 'Ling 3.3 Flash', +(r.dataset.n ?? 1), r.dataset.lt) + lane('', r.dataset.who ?? 'GPT-5', +r.dataset.gpt, r.dataset.gt);
 });
 
 // Relay lines from the sun through both planets.
