@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ling 3.3 Flash vs GPT-5.5: we killed both programs mid-job</title>
+<meta name="description" content="Same request for a real import tool. Ling 3.3 Flash's version passed 27 of 27 checks. GPT-5.5's passed 23.">
+<link rel="canonical" href="https://llm.ciru.ai/research/ling-3-3-flash-importer/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Ling 3.3 Flash vs GPT-5.5: we killed both programs mid-job">
+<meta property="og:description" content="Same request for a real import tool. Ling's version passed 27 of 27 checks. GPT-5.5's passed 23.">
+<meta property="og:url" content="https://llm.ciru.ai/research/ling-3-3-flash-importer/">
+<meta property="og:image" content="https://llm.ciru.ai/research/ling-3-3-flash-importer/preview.png">
+<meta property="og:image:width" content="1600"><meta property="og:image:height" content="900">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/ccglogo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;700&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/research/ling-3-3-flash-importer/style.css">
+</head>
+<body>
+<nav><a class="brand" href="/research/"><img src="/ccglogo.png" alt=""><span><b>Ciru Inference Lab</b><small>llm.ciru.ai / research</small></span></a></nav>
+<main>
+<section class="hero">
+  <h1>We killed both programs <span class="nb">mid-job</span>. Only Ling's recovered.</h1>
+  <p class="lead">Ling 3.3 Flash and <span class="nb">GPT-5.5</span> got the same request: build a tool that imports an X archive into a database. We put both results through the same test.</p>
+  <div class="score">
+    <div class="ling"><span>Ling 3.3 Flash</span><b>27<i>/27</i></b><em>Passed</em></div>
+    <div class="gpt"><span>GPT-5.5</span><b>23<i>/27</i></b><em>Failed</em></div>
+    <p>Ling worked from the written request alone. It took 17 minutes and needed no follow-up messages.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Pulling the plug</h2>
+  <p class="text">The tool works through a queue of jobs. We gave each version 12 jobs, killed it partway through, and started it again. A good tool picks up where it left off.</p>
+  <div class="plug" id="plug">
+    <div class="side"><h3>Ling 3.3 Flash</h3><div class="jobs" data-kill="rrrrrrrrrrrr" data-after="dddddddddddd"></div><p class="say" aria-live="polite"></p></div>
+    <div class="side"><h3>GPT-5.5</h3><div class="jobs" data-kill="dddrrrrrwwww" data-after="dddsssssdddd"></div><p class="say" aria-live="polite"></p></div>
+  </div>
+  <div class="ctl"><button type="button" id="go">Replay the crash</button><span class="key"><i class="d"></i>closed</span><span class="key"><i class="r"></i>running</span><span class="key"><i class="w"></i>waiting</span><span class="key"><i class="s"></i>stuck</span></div>
+  <p class="text">When <span class="nb">GPT-5.5</span>'s tool restarts, it only looks for jobs marked "waiting". The five that were running when it died keep the mark "running", so nothing ever picks them up. We tried a plain restart, moved the clock on 30 days, and queued the work again. They stayed stuck.</p>
+  <p class="text">Ling's tool doesn't recover by itself either. It has a restart option for this, <code>--retry-running</code>, and its README says so. With it, none of the 12 jobs stayed stuck.</p>
+  <p class="text">These jobs normally call an AI model, and we didn't connect one. So "closed" means the tool dealt with the job and recorded why it couldn't run. Ling's tool marks those jobs "failed" and <span class="nb">GPT-5.5</span>'s marks them "skipped".</p>
+</section>
+
+<section>
+  <h2>The details that vanished</h2>
+  <p class="text">An X archive lists each tweet twice: once in full, and once as a short entry with little more than an ID and a date. <span class="nb">GPT-5.5</span>'s tool read the short entry second and rebuilt the tweet's details from it. That erased what it had just saved.</p>
+  <div class="scroll"><table>
+    <caption>One made-up test tweet, after the import</caption>
+    <thead><tr><th scope="col">Detail</th><th scope="col">Ling 3.3 Flash</th><th scope="col">GPT-5.5</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Hashtags</th><td>#bitcoin #devops</td><td class="gone">none</td></tr>
+      <tr><th scope="row">Mentions</th><td>@some_one</td><td class="gone">none</td></tr>
+      <tr><th scope="row">Link</th><td>news.example.org</td><td class="gone">none</td></tr>
+      <tr><th scope="row">Media</th><td>1 photo, 1 video</td><td class="gone">none</td></tr>
+      <tr><th scope="row">Likes and reposts</th><td>1,234</td><td class="gone">0</td></tr>
+    </tbody>
+  </table></div>
+  <p class="text">The tweet's text survived. But asking <span class="nb">GPT-5.5</span>'s tool for tweets with media or links brought back nothing.</p>
+</section>
+
+<section class="notes">
+  <h2>How we tested</h2>
+  <p>The request is a real one, about 20,000 characters long. <span class="nb">GPT-5.5</span>'s version is the code it wrote for that request originally, not a new run. Ling did the job on December 25, 2026, and also got a short note about its offline test setup. Each model has one result, not an average.</p>
+  <p>The test installs each tool fresh, imports a made-up archive of 60 tweets, checks the database, and kills the tool twice: once while importing and once while working through jobs. We wrote the test ourselves, and we already knew <span class="nb">GPT-5.5</span>'s faults when we checked that it worked.</p>
+  <p>One of Ling's 27 checks needed a second look. The test didn't try restart options at first, so it marked crash recovery as "needs review". We added that step and ran both versions again. <span class="nb">GPT-5.5</span>'s result didn't change.</p>
+  <p>Ling's weights are open: <a href="https://huggingface.co/inclusionAI/Ling-3.3-flash">get them on Hugging Face</a>. Ant Ling sponsored the API access for this run.</p>
+</section>
+</main>
+<script src="/research/ling-3-3-flash-importer/page.js"></script>
+</body>
+</html>
